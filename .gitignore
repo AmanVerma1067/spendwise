@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+.pnpm-store/
+
+# Build outputs
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+
+# Testing & Coverage
+coverage/
+playwright-report/
+test-results/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Environment & Secrets (Do not commit real credentials)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Real personal financial files (keep only synthetic files in data/samples/)
+data/raw/*
+!data/raw/.gitkeep
+
+# Terraform state
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

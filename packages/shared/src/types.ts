@@ -1,0 +1,39 @@
+export interface ApiMeta {
+  requestId: string;
+  timestamp: string;
+}
+
+export interface ApiResponse<T> {
+  data: T;
+  meta: ApiMeta;
+}
+
+export interface ApiErrorDetail {
+  field?: string;
+  issue: string;
+}
+
+export interface ApiErrorResponse {
+  error: {
+    code: string;
+    message: string;
+    details?: ApiErrorDetail[];
+  };
+  meta: ApiMeta & {
+    path: string;
+  };
+}
+
+export interface CursorPage<T> {
+  items: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+export interface HealthCheckStatus {
+  status: 'ok' | 'degraded';
+  service: string;
+  version: string;
+  timestamp: string;
+  checks?: Record<string, 'ok' | 'error' | 'skipped'>;
+}

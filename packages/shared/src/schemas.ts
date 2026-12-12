@@ -1,0 +1,79 @@
+import { z } from 'zod';
+import {
+  AccountType,
+  AccountWallTag,
+  BucketType,
+  LifeStageMode,
+  SUPPORTED_CURRENCY_CODES,
+  TransactionType,
+} from './enums.js';
+
+export const DecimalMoneyStringSchema = z
+  .string()
+  .regex(/^-?\d+(\.\d{1,2})?$/, 'Must be a valid decimal monetary amount with up to 2 decimals');
+
+export const PositiveDecimalMoneyStringSchema = z
+  .string()
+  .regex(/^\d+(\.\d{1,2})?$/, 'Must be a positive decimal monetary amount with up to 2 decimals')
+  .refine((val) => Number(val) > 0, 'Amount must be greater than zero');
+
+export const CreateAccountSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  institutionName: z.string().trim().max(120).optional(),
+  accountType: z.nativeEnum(AccountType),
+  wallTag: z.nativeEnum(AccountWallTag),
+  bucketType: z.nativeEnum(BucketType).optional(),
+  currency: z.enum(SUPPORTED_CURRENCY_CODES).default('INR'),
+  openingBalance: DecimalMoneyStringSchema.default('0.00'),
+  creditLimit: PositiveDecimalMoneyStringSchema.optional(),
+  collateralFdAccountId: z.string().uuid().optional(),
+  nomineeAdded: z.boolean().default(false),
+});
+
+export const CreateTransactionSchema = z
+  .object({
+    accountId: z.string().uuid(),
+    counterpartyAccountId: z.string().uuid().optional(),
+    transactionType: z.nativeEnum(TransactionType),
+    amount: PositiveDecimalMoneyStringSchema,
+    currency: z.enum(SUPPORTED_CURRENCY_CODES).default('INR'),
+    occurredAt: z.string().datetime(),
+    categoryId: z.string().uuid().optional(),
+    merchantRaw: z.string().trim().max(160).optional(),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const requiresCounterparty =
+      data.transactionType === TransactionType.TRANSFER ||
+      data.transactionType === TransactionType.CREDIT_CARD_PAYMENT;
+
+    if (requiresCounterparty && !data.counterpartyAccountId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['counterpartyAccountId'],
+        message: 'Transfers and credit card payments require a counterpartyAccountId',
+      });
+    }
+
+    if (data.counterpartyAccountId && data.counterpartyAccountId === data.accountId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['counterpartyAccountId'],
+        message: 'counterpartyAccountId must differ from accountId',
+      });
+    }
+  });
+
+export const StrategyProfileSchema = z.object({
+  lifeStageMode: z.nativeEnum(LifeStageMode),
+  currency: z.enum(SUPPORTED_CURRENCY_CODES).default('INR'),
+  monthlySurvivalBaseline: PositiveDecimalMoneyStringSchema,
+  emergencyTargetMonths: z.number().int().min(1).max(24).default(6),
+  emiCeilingPct: z.number().min(5).max(60).default(30),
+  creditUtilizationAlertPct: z.number().min(5).max(90).default(30),
+  autoSweepMinThreshold: DecimalMoneyStringSchema.optional(),
+});
+
+export type CreateAccountDto = z.infer<typeof CreateAccountSchema>;
+export type CreateTransactionDto = z.infer<typeof CreateTransactionSchema>;
+export type StrategyProfileDto = z.infer<typeof StrategyProfileSchema>;

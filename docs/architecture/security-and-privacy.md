@@ -1,0 +1,42 @@
+# Security & Privacy Architecture
+
+SpendWise handles sensitive personal financial records across multiple users. Security and privacy controls are mandatory from Phase 1.
+
+---
+
+## 1. Authentication & Session Management
+- **Password Hashing:** `Argon2id` (preferred via `@node-rs/argon2`) with per-user cryptographically random salts; minimum password policy enforced via Zod/class-validator.
+- **Token Architecture:**
+  - Short-lived **Access JWT** (`15m`, signed with `JWT_SECRET`, passed via `Authorization: Bearer <token>` or secure HttpOnly cookie).
+  - Rotating **Refresh Token** (`7d`, signed with distinct `JWT_REFRESH_SECRET`, stored hashed in PostgreSQL `refresh_sessions` table so sessions can be revoked per device).
+- **Rate Limiting:** Strict per-IP and per-account rate limiting on `/api/v1/auth/login`, `/register`, and `/refresh` endpoints.
+
+---
+
+## 2. Multi-User Authorization & Ownership Isolation
+- **Strict Tenant Isolation:** Every domain table (`accounts`, `transactions`, `categories`, `strategy_profiles`, `buckets`, `insurance_policies`, `documents`, `ingestion_batches`, `merchant_aliases`) carries a non-null `user_id` foreign key.
+- **Mandatory Ownership Guard:** All repository/Drizzle queries MUST include `eq(table.userId, currentUser.id)` in their `WHERE` clause. Accessing another user's resource UUID returns `404 Not Found` (preventing ID enumeration) or `403 Forbidden`.
+- **Cross-Account Validation:** For `TRANSFER` and `CREDIT_CARD_PAYMENT`, the backend verifies that **both** `accountId` and `counterpartyAccountId` belong to the authenticated `user_id` inside the same database transaction.
+
+---
+
+## 3. Private Document Vault & Storage Security
+- **Private Bucket Policy:** MinIO (local) and AWS S3 (production) buckets are configured with `anonymous set none` / Block Public Access enabled.
+- **Presigned URLs Only:** Clients never receive permanent S3 URLs. Uploads and downloads use short-lived (`<= 5 minutes`) presigned URLs issued by `apps/api` only after verifying `document.user_id === currentUser.id`.
+- **Object Key Isolation:** Storage keys are prefixed strictly by tenant and UUID:
+  `users/<user_id>/documents/<document_id>/<sanitized_filename>`
+- **Encryption:** TLS in transit (HTTPS/ALB ACM in Phase 4) and SSE-S3 / SSE-KMS encryption at rest in production.
+
+---
+
+## 4. Data Hygiene, Logging & Secrets
+- **No Sensitive Data in Logs:** Structured JSON logger redacts `Authorization`, `Cookie`, `password`, `passwordHash`, `refreshToken`, and raw financial CSV contents.
+- **No Secrets in Git:** `.env*` (except `.env.example`), `*.pem`, `*.key`, and `data/raw/*` are strictly gitignored.
+- **Upload Validation:** CSV/Excel and document uploads enforce strict MIME-type sniffing, file-size limits, and formula-injection sanitization on CSV exports (`=`, `+`, `-`, `@` prefix escaping).
+
+---
+
+## 5. AI Guardrails (Phase 3)
+- **User-Scoped RAG:** `pgvector` similarity queries MUST filter `WHERE user_id = $1` before vector ranking (`<=>`) so one user's vaulted payslips or policies can never surface in another user's context.
+- **No Autonomous Writes:** AI suggestions (categories, merchant merges, OCR-extracted transactions) are stored/returned as unconfirmed drafts until the user clicks Confirm in the UI.
+- **Prompt Injection Defense:** Document text retrieved for RAG is wrapped as untrusted data blocks; AI tool invocations only expose read-only summary endpoints scoped to the authenticated user's JWT.

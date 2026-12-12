@@ -1,0 +1,15 @@
+# SpendWise Implementation Roadmap
+
+Master tracker across all 4 delivery phases. Update checkboxes directly in PRs as milestones land on `main`.
+
+| Phase | Focus | Key Capabilities | Checklist |
+| --- | --- | --- | --- |
+| **Phase 1** | Core Finance & Mobile Ledger | Auth, Accounts, 3-Account Wall tags, Deterministic Ledger (Transfers + CC Settlements), Budgets, Safe-to-Spend Mobile Dashboard | [phase-1-core-finance.md](phase-1-core-finance.md) |
+| **Phase 2** | Everyday Workflows & 3-Buckets | Life-Stage Modes, Survival Baseline, 3-Bucket Plan, Step-Up SIP/XIRR, Credit/EMI Guardrails, Salary/Tax 2026–27, Insurance/EPF, Recurring Jobs, CSV v1, Document Vault | [phase-2-everyday-buckets.md](phase-2-everyday-buckets.md) |
+| **Phase 3** | Data Engineering, MDM & AI | Raw → Staging → Curated ETL, Quarantine Queue, Merchant Master MDM, FastAPI Read-Only AI Q&A, Anomaly Detection, OCR & `pgvector` RAG | [phase-3-data-engineering-ai.md](phase-3-data-engineering-ai.md) |
+| **Phase 4** | Cloud, DevOps & Observability | Prod Dockerfiles, AWS Terraform IaC, CD Pipelines, OpenTelemetry, Automated Backups/Restore Drill, Incident Runbooks | [phase-4-cloud-devops.md](phase-4-cloud-devops.md) |
+
+## Cross-Phase Principles
+- **Zero Personal Hardcoding:** Every metric, currency, rent/survival baseline, and tax option is configured per user.
+- **Accounting Invariants First:** Transfers and credit-card settlements never inflate income/expense totals.
+- **Mobile-First Verification:** Every UI milestone is verified at `375x812` mobile viewport before merge.

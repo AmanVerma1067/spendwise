@@ -1,0 +1,37 @@
+{
+  "name": "spendwise",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWise — Mobile-first, multi-user Personal Finance Management Platform with PostgreSQL sync, 3-Bucket wealth strategy, and enterprise ETL/MDM.",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:api": "pnpm --filter @spendwise/api dev",
+    "dev:web": "pnpm --filter @spendwise/web dev",
+    "dev:workers": "pnpm --filter @spendwise/workers dev",
+    "build": "pnpm --filter @spendwise/shared build && pnpm --filter @spendwise/api build && pnpm --filter @spendwise/web build && pnpm --filter @spendwise/workers build",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,yml,yaml}\"",
+    "db:generate": "pnpm --filter @spendwise/api db:generate",
+    "db:migrate": "pnpm --filter @spendwise/api db:migrate",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7",
+    "lint-staged": "^15.5.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,mjs,json,md,yml,yaml}": [
+      "prettier --write"
+    ]
+  }
+}
