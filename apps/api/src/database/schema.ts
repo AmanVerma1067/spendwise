@@ -4,6 +4,7 @@ import {
   boolean,
   char,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -58,6 +59,14 @@ export const transactionTypeEnum = pgEnum('transaction_type', [
   'INVESTMENT_REDEMPTION',
   'ADJUSTMENT',
 ]);
+
+export const lifeStageModeEnum = pgEnum('life_stage_mode', [
+  'TIGHT_MARGIN_INTERN',
+  'STABILIZING_EARLY_CAREER',
+  'FULL_TIME_WEALTH_BUILDING',
+]);
+
+export const bucketStatusEnum = pgEnum('bucket_status', ['BUILDING', 'FULL', 'PAUSED']);
 
 export const users = pgTable('users', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -209,4 +218,50 @@ export const idempotencyKeys = pgTable(
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   },
   (table) => [uniqueIndex('idempotency_user_key_uidx').on(table.userId, table.idempotencyKey)],
+);
+
+export const strategyProfiles = pgTable('strategy_profiles', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  lifeStageMode: lifeStageModeEnum('life_stage_mode')
+    .notNull()
+    .default('STABILIZING_EARLY_CAREER'),
+  currency: char('currency', { length: 3 }).notNull().default('INR'),
+  monthlySurvivalBaseline: numeric('monthly_survival_baseline', {
+    precision: 18,
+    scale: 2,
+  }).notNull(),
+  emergencyTargetMonths: integer('emergency_target_months').notNull().default(6),
+  emiCeilingPct: numeric('emi_ceiling_pct', { precision: 5, scale: 2 })
+    .notNull()
+    .default('30.00'),
+  creditUtilizationAlertPct: numeric('credit_utilization_alert_pct', {
+    precision: 5,
+    scale: 2,
+  })
+    .notNull()
+    .default('30.00'),
+  autoSweepMinThreshold: numeric('auto_sweep_min_threshold', { precision: 18, scale: 2 }),
+  peLowBand: numeric('pe_low_band', { precision: 6, scale: 2 }),
+  peHighBand: numeric('pe_high_band', { precision: 6, scale: 2 }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const buckets = pgTable(
+  'buckets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bucketType: bucketTypeEnum('bucket_type').notNull(),
+    name: text('name').notNull(),
+    targetAmount: numeric('target_amount', { precision: 18, scale: 2 }).notNull(),
+    targetDate: date('target_date'),
+    status: bucketStatusEnum('status').notNull().default('BUILDING'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('buckets_user_type_idx').on(table.userId, table.bucketType)],
 );
