@@ -6,8 +6,8 @@ Master tracker across all 4 delivery phases. Update checkboxes directly in PRs a
 | --- | --- | --- | --- |
 | **Phase 1** | Core Finance & Mobile Ledger | Auth, Accounts, 3-Account Wall tags, Deterministic Ledger (Transfers + CC Settlements), Budgets, Safe-to-Spend Mobile Dashboard | [phase-1-core-finance.md](phase-1-core-finance.md) |
 | **Phase 2** | Everyday Workflows & 3-Buckets | Life-Stage Modes, Survival Baseline, 3-Bucket Plan, Step-Up SIP/XIRR, Credit/EMI Guardrails, Salary/Tax 2026–27, Insurance/EPF, Recurring Jobs, CSV v1, Document Vault | [phase-2-everyday-buckets.md](phase-2-everyday-buckets.md) |
-| **Phase 3** | Data Engineering, MDM & AI | Raw → Staging → Curated ETL, Quarantine Queue, Merchant Master MDM, FastAPI Read-Only AI Q&A, Anomaly Detection, OCR & `pgvector` RAG | [phase-3-data-engineering-ai.md](phase-3-data-engineering-ai.md) |
-| **Phase 4** | Free-Tier Cloud & DevOps | Prod Dockerfiles, \$0 Serverless Deploy (Vercel, Neon/Supabase, Cloudflare R2, Koyeb/Render), Cron Jobs, Free Observability, `pg_dump` Backups & Runbooks | [phase-4-cloud-devops.md](phase-4-cloud-devops.md) |
+| **Phase 3** | Data Engineering, MDM & AI *(Solo Track)* | Raw → Staging → Curated ETL, Quarantine Queue, Merchant Master MDM (`pg_trgm`), FastAPI Read-Only Gemini AI (`3.8-flash` / `3.5-flash-lite` / `gemini-embedding-001`), Anomaly Detection & `pgvector` RAG | [phase-3-data-engineering-ai.md](phase-3-data-engineering-ai.md) |
+| **Phase 4** | Free-Tier Cloud & AWS IaC Lab *(DevOps Track)* | Hardened Dockerfiles, **Track 1 (\$0 Option B):** Vercel, Neon/Supabase, Cloudflare R2, Koyeb/Render, Cron/CD, R2 `pg_dump` Backups · **Track 2 (Learning Lab):** AWS Terraform (VPC, RDS, Redis, S3+KMS, ECS Fargate + ALB) | [phase-4-cloud-devops.md](phase-4-cloud-devops.md) |
 
 ## Cross-Phase Principles
 - **Zero Personal Hardcoding:** Every metric, currency, rent/survival baseline, and tax option is configured per user.

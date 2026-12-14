@@ -1,9 +1,10 @@
-# SpendWise Terraform Infrastructure (Optional Paid AWS Upgrade)
+# SpendWise Terraform Infrastructure (Phase 4 — Track 2 AWS Learning Lab)
 
-> [!NOTE]
-> For small deployments (2–3 users) on a **\$0/month** budget, Phase 4 targets **Option B (Free-Tier Serverless)**: Vercel Hobby + Neon/Supabase Free PostgreSQL + Cloudflare R2/Supabase Storage + Koyeb/Render Free + GitHub Actions Cron. Keep this Terraform directory as an optional future scale-up path if you later move to dedicated paid AWS infrastructure.
+> [!CAUTION]
+> **Learning & Practice Only:** For live 2–3 user production on a **\$0/month** budget, Phase 4 **Track 1** uses **Option B (Free-Tier Serverless)**: Vercel Hobby + Neon/Supabase Free PostgreSQL + Cloudflare R2/Supabase Storage + Koyeb/Render Free + GitHub Actions Cron (see [`docs/roadmap/phase-4-cloud-devops.md`](../../docs/roadmap/phase-4-cloud-devops.md)).
+> **AWS Fargate has NO free tier** and **ALB bills hourly** (~\$25–\$50+/mo if left running). Set a **\$5 AWS Billing Alarm** first and always run `terraform destroy` right after verifying your IaC lab!
 
-This directory holds Infrastructure-as-Code (IaC) definitions for provisioning SpendWise in AWS.
+This directory holds Infrastructure-as-Code (IaC) definitions for practicing and provisioning SpendWise's AWS architecture in Phase 4 Milestone 4.2B.
 
 ## Planned Layout
 
