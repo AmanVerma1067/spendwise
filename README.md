@@ -22,10 +22,10 @@
 | **Backend API** | NestJS 12 Modular Monolith, Drizzle ORM, Swagger/OpenAPI | [`apps/api`](apps/api) |
 | **Shared Contracts** | TypeScript Enums, Types & Zod Validation Schemas | [`packages/shared`](packages/shared) |
 | **Background Workers** | BullMQ + Redis | [`services/workers`](services/workers) |
-| **AI & Data Service** | Python 3.11+, FastAPI, Pandas, pgvector RAG (Phase 3) | [`services/ai`](services/ai) |
-| **Primary Database** | PostgreSQL 18 (`pgvector/pgvector:pg18`) | [`docker-compose.yml`](docker-compose.yml) |
-| **Object Storage** | MinIO (Local S3) / AWS S3 (Production) | [`docker-compose.yml`](docker-compose.yml) |
-| **Infrastructure** | Docker, GitHub Actions CI, Terraform | [`infrastructure`](infrastructure) |
+| **AI & Data Service** | Python 3.11+, FastAPI, Pandas, Google Gemini Free Tier (`gemini-3.8-flash` / `3.5-flash-lite`), `pgvector` RAG (Phase 3) | [`services/ai`](services/ai) |
+| **Primary Database** | PostgreSQL 18 (`pgvector/pgvector:pg18` locally / Neon or Supabase Free in prod) | [`docker-compose.yml`](docker-compose.yml) |
+| **Object Storage** | MinIO (Local S3) / Cloudflare R2 or Supabase Storage (Free-Tier Prod) | [`docker-compose.yml`](docker-compose.yml) |
+| **Infrastructure** | Docker, GitHub Actions CI/Cron, \$0 Serverless Free-Tier Hosting (Vercel + Koyeb/Render) | [`infrastructure`](infrastructure) |
 
 ---
 

@@ -7,10 +7,10 @@ flowchart LR
     Mobile["Mobile Browser / PWA (Next.js 16)"]
     Desktop["Desktop Browser (Next.js 16)"]
     API["NestJS 12 Modular Monolith (/api/v1)"]
-    PG["PostgreSQL 18 + pgvector"]
-    Redis["Redis + BullMQ Workers"]
-    Vault["MinIO (Local) / AWS S3 (Prod)"]
-    AI["FastAPI AI & Data Service (Read-Only)"]
+    PG["PostgreSQL 18 + pgvector (Local Docker / Neon or Supabase Free)"]
+    Redis["Redis / Cron Triggers (Phase 2-3)"]
+    Vault["MinIO (Local) / Cloudflare R2 or Supabase Storage (Free-Tier Prod)"]
+    AI["FastAPI AI & Data Service (Read-Only + Gemini Flash)"]
 
     Mobile -->|"HTTPS + JWT + Idempotency-Key"| API
     Desktop -->|"HTTPS + JWT + Idempotency-Key"| API
@@ -101,3 +101,11 @@ flowchart LR
 - **Context:** LLMs can hallucinate numbers or misclassify transfers as expenses.
 - **Decision:** Isolate all LLM/RAG/Pandas logic in `services/ai` (FastAPI) with **read-only** access to deterministic NestJS summaries and user-confirmed draft proposals only.
 - **Rationale:** Guarantees 100% deterministic balances and prevents autonomous financial mutations.
+
+### ADR-005: \$0 Free-Tier Serverless Deployment (Option B) & Gemini Flash AI Stack
+- **Status:** Accepted
+- **Context:** SpendWise is operated primarily for 2–3 users on a strict **\$0/month** infrastructure budget. Managed AWS ECS Fargate + ALB + RDS + ElastiCache incurs ongoing monthly charges (\~\$25–\$50+/mo), and OpenAI has no ongoing free tier.
+- **Decision:**
+  1. **Hosting (Option B — Managed Free Tiers):** Deploy `apps/web` on **Vercel Hobby**, PostgreSQL 18 (`pgvector` + `pg_trgm`) on **Neon Free** (or **Supabase Free**), private document vault on **Cloudflare R2 Free** (S3-compatible, \$0 egress) or Supabase Storage, and `apps/api` / `services/ai` on **Koyeb Free** or **Render Free**, with **GitHub Actions Cron / Vercel Cron** triggering recurring jobs instead of a 24/7 Redis polling loop.
+  2. **AI Stack (Google AI Studio Free Tier):** Use **`gemini-3.8-flash`** (`thinking_level: "low"`) for Q&A, read-only tool calls, and multimodal payslip/receipt OCR; **`gemini-3.5-flash-lite`** for batched categorization (25–50 unknown rows per call *after* local SQL `pg_trgm` matching); and **`gemini-embedding-001`** (`768` Matryoshka dimensions) for `pgvector` RAG.
+- **Rationale:** Delivers full Phase 1–4 capabilities at \$0/month while preserving S3/PostgreSQL portability if upgraded later.

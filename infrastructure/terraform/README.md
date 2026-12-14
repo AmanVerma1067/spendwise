@@ -1,6 +1,9 @@
-# SpendWise Terraform Infrastructure (Phase 4)
+# SpendWise Terraform Infrastructure (Optional Paid AWS Upgrade)
 
-This directory holds Infrastructure-as-Code (IaC) definitions for provisioning SpendWise in AWS during Phase 4.
+> [!NOTE]
+> For small deployments (2–3 users) on a **\$0/month** budget, Phase 4 targets **Option B (Free-Tier Serverless)**: Vercel Hobby + Neon/Supabase Free PostgreSQL + Cloudflare R2/Supabase Storage + Koyeb/Render Free + GitHub Actions Cron. Keep this Terraform directory as an optional future scale-up path if you later move to dedicated paid AWS infrastructure.
+
+This directory holds Infrastructure-as-Code (IaC) definitions for provisioning SpendWise in AWS.
 
 ## Planned Layout
 

@@ -21,11 +21,11 @@ SpendWise handles sensitive personal financial records across multiple users. Se
 ---
 
 ## 3. Private Document Vault & Storage Security
-- **Private Bucket Policy:** MinIO (local) and AWS S3 (production) buckets are configured with `anonymous set none` / Block Public Access enabled.
-- **Presigned URLs Only:** Clients never receive permanent S3 URLs. Uploads and downloads use short-lived (`<= 5 minutes`) presigned URLs issued by `apps/api` only after verifying `document.user_id === currentUser.id`.
+- **Private Bucket Policy:** MinIO (local) and Cloudflare R2 / Supabase Storage / S3 (production) buckets are configured with `anonymous set none` / Block Public Access enabled.
+- **Presigned URLs Only:** Clients never receive permanent bucket URLs. Uploads and downloads use short-lived (`<= 5 minutes`) presigned URLs issued by `apps/api` only after verifying `document.user_id === currentUser.id`.
 - **Object Key Isolation:** Storage keys are prefixed strictly by tenant and UUID:
   `users/<user_id>/documents/<document_id>/<sanitized_filename>`
-- **Encryption:** TLS in transit (HTTPS/ALB ACM in Phase 4) and SSE-S3 / SSE-KMS encryption at rest in production.
+- **Encryption:** TLS in transit (Vercel/Koyeb/Render/Cloudflare managed HTTPS) and server-side encryption at rest.
 
 ---
 
@@ -40,3 +40,4 @@ SpendWise handles sensitive personal financial records across multiple users. Se
 - **User-Scoped RAG:** `pgvector` similarity queries MUST filter `WHERE user_id = $1` before vector ranking (`<=>`) so one user's vaulted payslips or policies can never surface in another user's context.
 - **No Autonomous Writes:** AI suggestions (categories, merchant merges, OCR-extracted transactions) are stored/returned as unconfirmed drafts until the user clicks Confirm in the UI.
 - **Prompt Injection Defense:** Document text retrieved for RAG is wrapped as untrusted data blocks; AI tool invocations only expose read-only summary endpoints scoped to the authenticated user's JWT.
+- **Free-Tier PII Masking:** Because Google AI Studio's free tier may use submitted prompts and files to improve Google products, `services/ai` MUST mask account numbers, PAN, Aadhaar, and full personal names before sending statement descriptors, document chunks, or receipt text to Gemini APIs.

@@ -1,6 +1,6 @@
-# Phase 4: Production Cloud Deployment, DevOps & Observability
+# Phase 4: \$0 Free-Tier Production Deployment, DevOps & Observability (Option B)
 
-**Goal:** Harden SpendWise for production multi-user traffic with container builds, AWS Terraform IaC, automated CI/CD, OpenTelemetry observability, and tested backup/recovery runbooks.
+**Goal:** Deploy SpendWise for 2–3 users at **\$0/month** using managed serverless free tiers (Vercel Hobby, Neon/Supabase PostgreSQL 18 + `pgvector`, Cloudflare R2 / Supabase Storage, Koyeb/Render Free, and GitHub Actions Cron/CD) with automated backups and runbooks. *(Paid AWS Terraform in `infrastructure/terraform/` remains an optional future scale-up path.)*
 
 ---
 
@@ -10,32 +10,33 @@
 - [ ] `[Frontend]` `[P1]` Add PWA service worker / offline shell fallback page and optimize Core Web Vitals (LCP/INP/CLS) on mobile viewports.
 
 ### Milestone 4.1 Definition of Done & Verification Tests
-- **DoD:** All 4 production container images build cleanly, run as non-root, and pass container healthchecks.
+- **DoD:** All production container images build cleanly, run as non-root, and pass container healthchecks.
 - **Verification Tests:**
-  - Build & smoke test all production images locally with `docker compose` production override.
+  - Build & smoke test production images locally with `docker compose`.
 
 ---
 
-## Milestone 4.2: AWS Terraform Infrastructure & CD Pipelines
+## Milestone 4.2: \$0 Free-Tier Serverless Deployment & Cron CD Pipelines
 
-- [ ] `[DevOps]` `[P0]` Implement Terraform modules (`vpc`, `rds-postgres` PG18 + `pgvector`, `redis`, `s3-vault` SSE-KMS private bucket, `ecs-cluster` + ALB + ACM TLS) under `infrastructure/terraform/`.
-- [ ] `[DevOps]` `[P0]` Configure remote Terraform state backend (S3 + state locking) and `staging` / `prod` environment stacks.
-- [ ] `[DevOps]` `[P0]` Add GitHub Actions CD workflow (`.github/workflows/cd.yml`) running DB migrations safely before rolling ECS task updates.
+- [ ] `[DevOps]` `[P0]` Provision Neon Free (1 GB, `pgvector` + `pg_trgm`) or Supabase Free PostgreSQL 18 database and verify Drizzle migrations against it.
+- [ ] `[DevOps]` `[P0]` Configure private Cloudflare R2 Free bucket (10 GB, \$0 egress, S3-compatible) or Supabase Storage bucket with `S3_*` env vars.
+- [ ] `[DevOps]` `[P0]` Deploy `apps/web` to **Vercel Hobby** and `apps/api` + `services/ai` to **Koyeb Free** or **Render Free** with `CORS_ORIGINS` and HTTPS.
+- [ ] `[DevOps]` `[P0]` Add `.github/workflows/cd.yml` (safe Drizzle migrations before deploy) and a scheduled **GitHub Actions Cron / Vercel Cron** calling `POST /api/v1/internal/recurring/run` with `CRON_SECRET` (avoiding 24/7 Redis polling on Upstash's 500k command limit).
 
 ### Milestone 4.2 Definition of Done & Verification Tests
-- **DoD:** `terraform plan` and `terraform apply` provision isolated staging/production environments reproducibly with zero public S3 buckets or open DB ports.
+- **DoD:** End-to-end production deployment serves authenticated traffic over HTTPS at \$0/month across mobile and desktop browsers.
 - **Verification Tests:**
-  - `terraform fmt -check`, `terraform validate`, and security scan (`tfsec` / `checkov`) pass in CI.
+  - Smoke E2E against deployed URLs: login -> log expense -> upload private doc to R2 -> verify `/api/v1/health` and `/health`.
 
 ---
 
-## Milestone 4.3: OpenTelemetry, Alerting & Backup/Restore Drills
+## Milestone 4.3: Free-Tier Observability, Alerts & Backup/Restore Drills
 
-- [ ] `[DevOps]` `[P0]` Wire OpenTelemetry SDK across `apps/api`, `services/workers`, and `services/ai` propagating `X-Request-ID` / traceparent into structured JSON logs.
-- [ ] `[DevOps]` `[P0]` Configure RDS automated snapshots, Point-in-Time Recovery (PITR), S3 versioning, and alarms (5xx rate, BullMQ DLQ depth, DB CPU/connections).
-- [ ] `[DevOps]` `[P1]` Author `docs/runbooks/` for incident response, failed migration rollback, and quarterly backup/restore verification drills.
+- [ ] `[DevOps]` `[P0]` Wire lightweight structured JSON logging + free-tier error/trace telemetry (**Sentry Developer Free** / **Grafana Cloud Free** via `OTEL_EXPORTER_OTLP_ENDPOINT`) propagating `X-Request-ID`.
+- [ ] `[DevOps]` `[P0]` Configure automated scheduled `pg_dump` backups via GitHub Actions uploading encrypted database snapshots to private Cloudflare R2 storage (with retention rotation).
+- [ ] `[DevOps]` `[P1]` Author `docs/runbooks/` for cold-start handling, Gemini free-tier quota (`429`) graceful fallback, failed migration rollback, and backup/restore verification drills.
 
 ### Milestone 4.3 Definition of Done & Verification Tests
-- **DoD:** End-to-end traces span Web -> NestJS API -> PostgreSQL/BullMQ; a full RDS snapshot restore drill is executed and timed against RPO/RTO targets.
+- **DoD:** Errors and `X-Request-ID` traces appear in free-tier telemetry; a full `pg_dump` restore drill is executed against a test branch/container and verified.
 - **Verification Tests:**
-  - Execute staging restore drill from snapshot and verify ledger balance integrity checks pass 100%.
+  - Execute restore drill from encrypted R2 backup into local Docker Postgres and verify 100% ledger balance integrity.

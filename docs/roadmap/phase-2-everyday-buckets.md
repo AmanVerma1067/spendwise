@@ -24,7 +24,7 @@
 ## Milestone 2.2: Credit Hygiene, EMI Ceiling & Recurring Obligations
 
 - [ ] `[Shared]` `[P0]` Define `CreditHealthDto`, `RecurringRuleDto`, and `UpcomingObligationsDto`.
-- [ ] `[Backend]` `[P0]` Add `recurring_rules` Drizzle schema + BullMQ `recurring-transactions` worker in `services/workers`.
+- [ ] `[Backend]` `[P0]` Add `recurring_rules` Drizzle schema + idempotent processor runnable via BullMQ `recurring-transactions` worker or secured `CRON_SECRET` HTTP endpoint (for \$0 serverless deployments).
 - [ ] `[Backend]` `[P0]` Implement `GET /api/v1/credit/health` computing per-card utilization (`<30%` warning), Total Due vs. Minimum Due warning, and total EMIs vs. configurable EMI ceiling (`<30%` take-home).
 - [ ] `[Frontend]` `[P0]` Build Upcoming Obligations panel on Overview + Credit Card & EMI Health cards on `/planning`.
 
@@ -56,7 +56,7 @@
 ## Milestone 2.4: Private Document Vault & Statement CSV Import v1
 
 - [ ] `[Shared]` `[P0]` Define `CreatePresignedUploadSchema`, `DocumentDto`, and `CsvImportPreviewDto`.
-- [ ] `[Backend]` `[P0]` Add `documents` Drizzle table and S3/MinIO presigned URL service (`<= 5 min` expiry, strict `user_id` prefix).
+- [ ] `[Backend]` `[P0]` Add `documents` Drizzle table and S3-compatible presigned URL service (`<= 5 min` expiry, strict `user_id` prefix) supporting MinIO locally and Cloudflare R2 / Supabase Storage in production.
 - [ ] `[Backend]` `[P0]` Implement CSV Import v1 endpoint parsing `data/samples/sample_bank_statement.csv` with preview, duplicate detection, and manual confirm commit.
 - [ ] `[Frontend]` `[P0]` Build Document Vault upload/preview drawer and CSV Import v1 mapping/confirmation flow.
 

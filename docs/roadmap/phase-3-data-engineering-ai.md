@@ -35,16 +35,16 @@
 
 ---
 
-## Milestone 3.3: Read-Only AI Financial Assistant, Anomaly Detection & RAG
+## Milestone 3.3: Read-Only AI Financial Assistant, Anomaly Detection & RAG (Google Gemini Free Tier)
 
-- [ ] `[Data/AI]` `[P0]` Build JWT-validated FastAPI endpoints in `services/ai` calling read-only NestJS summary tools (never direct DB writes).
-- [ ] `[Data/AI]` `[P0]` Implement `document_chunks` `pgvector` HNSW indexing worker (`document-ocr`) for user-owned vaulted payslips, tax docs, and insurance policies.
-- [ ] `[Data/AI]` `[P1]` Add Pandas seasonal anomaly detector (e.g., utility/subscription spikes vs. trailing baseline) and draft transaction categorization proposer.
-- [ ] `[Data/AI]` `[P1]` Add receipt/payslip OCR extraction returning structured draft JSON for user review before save.
+- [ ] `[Data/AI]` `[P0]` Build JWT-validated FastAPI endpoints in `services/ai` using `gemini-3.8-flash` (`thinking_level: "low"`) with read-only NestJS summary tool calls (never direct DB writes) and PII masking before external LLM calls.
+- [ ] `[Data/AI]` `[P0]` Implement `document_chunks` `pgvector` HNSW indexing (`gemini-embedding-001` at `768` dims) for user-owned vaulted payslips, tax docs, and insurance policies.
+- [ ] `[Data/AI]` `[P1]` Add Pandas seasonal anomaly detector (e.g., utility/subscription spikes vs. trailing baseline) and batched `gemini-3.5-flash-lite` draft categorization (25–50 unknown rows per call *after* SQL `pg_trgm` merchant lookup).
+- [ ] `[Data/AI]` `[P1]` Add multimodal payslip/receipt OCR extraction via `gemini-3.8-flash` (`media_resolution: "medium" | "high"`) returning structured draft JSON for user review before save.
 - [ ] `[Frontend]` `[P1]` Build mobile-friendly AI Assistant drawer showing cited deterministic numbers, draft category confirmations, and vaulted-document Q&A.
 
 ### Milestone 3.3 Definition of Done & Verification Tests
-- **DoD:** AI Q&A cites deterministic API outputs; RAG strictly enforces `WHERE user_id = $1`; no AI endpoint can post ledger transactions without explicit user confirmation.
+- **DoD:** AI Q&A cites deterministic API outputs; RAG strictly enforces `WHERE user_id = $1`; batched categorization respects Google AI Studio free-tier RPM/RPD caps; no AI endpoint can post ledger transactions without explicit user confirmation.
 - **Verification Tests:**
-  - Security test: RAG vector query for User B never retrieves chunks belonging to User A.
+  - Security test: RAG vector query for User B never retrieves chunks belonging to User A; PII masker strips account numbers/PAN/Aadhaar before Gemini calls.
   - Guardrail test: FastAPI service operates with read-only API token / zero ledger write privileges; OCR/categorization returns `draft` payloads only.

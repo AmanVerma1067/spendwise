@@ -86,7 +86,7 @@ erDiagram
 - **`ingestion_batches`:** `id (uuid PK)`, `user_id (FK)`, `account_id (FK)`, `document_id (FK)`, `file_sha256 (text)`, `status (enum: IngestionBatchStatus)`, `total_rows (int)`, `curated_rows (int)`, `quarantined_rows (int)`, `created_at`. Unique `(user_id, account_id, file_sha256)`.
 - **`ingestion_staging_rows` & `ingestion_quarantine_rows`:** Separate clean parsed candidates from malformed rows (`raw_row_json`, `error_code`, `error_message`, `resolved_at`).
 - **`merchant_master` & `merchant_aliases` & `merchant_audit_logs`:** Golden records, normalized aliases, `pg_trgm` GIN index on `alias_normalized`, survivorship rules, and merge audit trails.
-- **`document_chunks`:** `id (uuid PK)`, `user_id (FK)`, `document_id (FK)`, `chunk_index (int)`, `content_text (text)`, `embedding (vector(1536))` with `HNSW` index and strict `user_id` pre-filtering.
+- **`document_chunks`:** `id (uuid PK)`, `user_id (FK)`, `document_id (FK)`, `chunk_index (int)`, `content_text (text)`, `embedding (vector(768))` (sized for `gemini-embedding-001` at 768 Matryoshka dims to conserve free-tier DB storage) with `HNSW` index and strict `user_id` pre-filtering.
 
 ---
 
