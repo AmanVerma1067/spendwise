@@ -37,3 +37,22 @@ export interface HealthCheckStatus {
   timestamp: string;
   checks?: Record<string, 'ok' | 'error' | 'skipped'>;
 }
+
+export interface UserProfileDto {
+  id: string;
+  email: string;
+  displayName: string;
+  defaultCurrency: string;
+  createdAt: string;
+}
+
+export interface AuthTokensDto {
+  accessToken: string;
+  refreshToken: string;
+  expiresInSeconds: number;
+}
+
+export interface AuthSessionResponse {
+  user: UserProfileDto;
+  tokens: AuthTokensDto;
+}

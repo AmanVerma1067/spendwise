@@ -74,6 +74,36 @@ export const StrategyProfileSchema = z.object({
   autoSweepMinThreshold: DecimalMoneyStringSchema.optional(),
 });
 
+export const RegisterSchema = z.object({
+  email: z.string().trim().email('Valid email address is required').toLowerCase(),
+  displayName: z.string().trim().min(2, 'Display name must be at least 2 characters').max(80),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters')
+    .max(128)
+    .regex(/[A-Za-z]/, 'Password must include at least one letter')
+    .regex(/\d/, 'Password must include at least one number'),
+  defaultCurrency: z.enum(SUPPORTED_CURRENCY_CODES).default('INR'),
+});
+
+export const LoginSchema = z.object({
+  email: z.string().trim().email('Valid email address is required').toLowerCase(),
+  password: z.string().min(1, 'Password is required').max(128),
+});
+
+export const RefreshTokenSchema = z.object({
+  refreshToken: z.string().trim().min(16, 'Refresh token is required'),
+});
+
+export const LogoutSchema = z.object({
+  refreshToken: z.string().trim().min(16).optional(),
+});
+
+export type RegisterDto = z.infer<typeof RegisterSchema>;
+export type LoginDto = z.infer<typeof LoginSchema>;
+export type RefreshTokenDto = z.infer<typeof RefreshTokenSchema>;
+export type LogoutDto = z.infer<typeof LogoutSchema>;
+
 export type CreateAccountDto = z.infer<typeof CreateAccountSchema>;
 export type CreateTransactionDto = z.infer<typeof CreateTransactionSchema>;
 export type StrategyProfileDto = z.infer<typeof StrategyProfileSchema>;
