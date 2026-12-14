@@ -8,6 +8,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { HealthModule } from './modules/health/health.module';
 import { LedgerModule } from './modules/ledger/ledger.module';
+import { StrategyModule } from './modules/strategy/strategy.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { LedgerModule } from './modules/ledger/ledger.module';
     CategoriesModule,
     LedgerModule,
     AnalyticsModule,
+    StrategyModule,
     HealthModule,
   ],
 })
