@@ -68,6 +68,12 @@ export const lifeStageModeEnum = pgEnum('life_stage_mode', [
 
 export const bucketStatusEnum = pgEnum('bucket_status', ['BUILDING', 'FULL', 'PAUSED']);
 
+export const recurringCadenceEnum = pgEnum('recurring_cadence', [
+  'MONTHLY',
+  'QUARTERLY',
+  'YEARLY',
+]);
+
 export const users = pgTable('users', {
   id: uuid('id').defaultRandom().primaryKey(),
   email: text('email').notNull().unique(),
@@ -264,4 +270,36 @@ export const buckets = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index('buckets_user_type_idx').on(table.userId, table.bucketType)],
+);
+
+export const recurringRules = pgTable(
+  'recurring_rules',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    counterpartyAccountId: uuid('counterparty_account_id').references(() => accounts.id, {
+      onDelete: 'set null',
+    }),
+    categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    transactionType: transactionTypeEnum('transaction_type').notNull(),
+    amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+    currency: char('currency', { length: 3 }).notNull().default('INR'),
+    cadence: recurringCadenceEnum('cadence').notNull().default('MONTHLY'),
+    nextDueAt: timestamp('next_due_at', { withTimezone: true }).notNull(),
+    isEmi: boolean('is_emi').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('recurring_rules_user_due_idx').on(table.userId, table.isActive, table.nextDueAt),
+    check('recurring_amount_positive_chk', sql`${table.amount} > 0`),
+  ],
 );
