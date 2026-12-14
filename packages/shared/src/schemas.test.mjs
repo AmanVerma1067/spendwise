@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CreateTransactionSchema, LoginSchema, RegisterSchema, TransactionType } from '../dist/index.js';
+import {
+  AccountType,
+  AccountWallTag,
+  CreateAccountSchema,
+  CreateTransactionSchema,
+  LoginSchema,
+  RegisterSchema,
+  TransactionType,
+  UpdateAccountSchema,
+} from '../dist/index.js';
 
 const ACCOUNT_A = '11111111-1111-4111-8111-111111111111';
 const ACCOUNT_B = '22222222-2222-4222-8222-222222222222';
@@ -63,4 +72,16 @@ test('LoginSchema requires valid email and non-empty password', () => {
   assert.equal(LoginSchema.safeParse({ email: 'bad', password: '123' }).success, false);
   assert.equal(LoginSchema.safeParse({ email: 'a@b.com', password: '' }).success, false);
   assert.equal(LoginSchema.safeParse({ email: 'a@b.com', password: 'secret' }).success, true);
+});
+
+test('CreateAccountSchema and UpdateAccountSchema validate collateral and empty updates', () => {
+  const valid = CreateAccountSchema.safeParse({
+    name: 'Secured Card',
+    accountType: AccountType.CREDIT_CARD_FD_BACKED,
+    wallTag: AccountWallTag.CREDIT_LIABILITY,
+    creditLimit: '25000.00',
+  });
+  assert.equal(valid.success, true);
+  assert.equal(UpdateAccountSchema.safeParse({}).success, false);
+  assert.equal(UpdateAccountSchema.safeParse({ nomineeAdded: true }).success, true);
 });

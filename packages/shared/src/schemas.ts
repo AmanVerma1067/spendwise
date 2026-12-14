@@ -30,6 +30,18 @@ export const CreateAccountSchema = z.object({
   nomineeAdded: z.boolean().default(false),
 });
 
+export const UpdateAccountSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    institutionName: z.string().trim().max(120).nullable().optional(),
+    wallTag: z.nativeEnum(AccountWallTag).optional(),
+    bucketType: z.nativeEnum(BucketType).nullable().optional(),
+    creditLimit: PositiveDecimalMoneyStringSchema.nullable().optional(),
+    collateralFdAccountId: z.string().uuid().nullable().optional(),
+    nomineeAdded: z.boolean().optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, 'At least one field must be provided');
+
 export const CreateTransactionSchema = z
   .object({
     accountId: z.string().uuid(),
@@ -105,5 +117,6 @@ export type RefreshTokenDto = z.infer<typeof RefreshTokenSchema>;
 export type LogoutDto = z.infer<typeof LogoutSchema>;
 
 export type CreateAccountDto = z.infer<typeof CreateAccountSchema>;
+export type UpdateAccountDto = z.infer<typeof UpdateAccountSchema>;
 export type CreateTransactionDto = z.infer<typeof CreateTransactionSchema>;
 export type StrategyProfileDto = z.infer<typeof StrategyProfileSchema>;

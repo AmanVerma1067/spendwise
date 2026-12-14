@@ -56,3 +56,34 @@ export interface AuthSessionResponse {
   user: UserProfileDto;
   tokens: AuthTokensDto;
 }
+
+export interface AccountDto {
+  id: string;
+  userId: string;
+  name: string;
+  institutionName: string | null;
+  accountType: string;
+  wallTag: string;
+  bucketType: string | null;
+  currency: string;
+  currentBalance: string;
+  creditLimit: string | null;
+  collateralFdAccountId: string | null;
+  nomineeAdded: boolean;
+  nomineeUpdatedAt: string | null;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccountSummaryDto {
+  currency: string;
+  liquidCash: string;
+  emergencyShieldCash: string;
+  lockedCollateral: string;
+  investedTotal: string;
+  creditLiability: string;
+  netWorth: string;
+  activeAccountCount: number;
+  missingNomineeCount: number;
+}
