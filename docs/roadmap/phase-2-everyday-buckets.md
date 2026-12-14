@@ -38,12 +38,12 @@
 
 ## Milestone 2.3: Salary, Conditional Bonuses, India Tax 2026–27 & Hygiene Trackers
 
-- [ ] `[Shared]` `[P0]` Define `SalaryRecordDto`, `IndiaTaxEstimateRequest/Response`, `InsurancePolicyDto`, and `EpfAccountDto`.
-- [ ] `[Backend]` `[P0]` Add `salary_records`, `tax_profiles`, `insurance_policies`, and `epf_accounts` Drizzle tables + migration.
-- [ ] `[Backend]` `[P0]` Implement versioned `IndiaTax2026_27Service` (New vs. Old Regime estimator clearly marked `isEstimate: true`, Form 16 / 26AS / AIS checklist, STCG/LTCG holding clock).
-- [ ] `[Backend]` `[P1]` Implement Salary CRUD enforcing conditional bonus separation from guaranteed monthly budget baselines.
-- [ ] `[Backend]` `[P1]` Implement Nominee Checklist aggregator across all accounts/investments + EPF lifelong UAN tracker + Personal vs. Employer Health Insurance metadata tracker.
-- [ ] `[Frontend]` `[P0]` Build `/planning` tabs: Salary & Payslips, India Tax 2026–27 Estimator & Checklist, Insurance & EPF Hygiene, and Nominee Checklist.
+- [x] `[Shared]` `[P0]` Define `SalaryRecordDto`, `IndiaTaxEstimateRequest/Response`, `InsurancePolicyDto`, and `EpfAccountDto`.
+- [x] `[Backend]` `[P0]` Add `salary_records`, `tax_profiles`, `insurance_policies`, and `epf_accounts` Drizzle tables + migration.
+- [x] `[Backend]` `[P0]` Implement versioned `IndiaTax2026_27Service` (New vs. Old Regime estimator clearly marked `isEstimate: true`, Form 16 / 26AS / AIS checklist, STCG/LTCG holding clock).
+- [x] `[Backend]` `[P1]` Implement Salary CRUD enforcing conditional bonus separation from guaranteed monthly budget baselines.
+- [x] `[Backend]` `[P1]` Implement Nominee Checklist aggregator across all accounts/investments + EPF lifelong UAN tracker + Personal vs. Employer Health Insurance metadata tracker.
+- [x] `[Frontend]` `[P0]` Build `/planning` tabs: Salary & Payslips, India Tax 2026–27 Estimator & Checklist, Insurance & EPF Hygiene, and Nominee Checklist.
 
 ### Milestone 2.3 Definition of Done & Verification Tests
 - **DoD:** Tax estimator runs deterministically for arbitrary incomes; conditional bonuses never inflate guaranteed Safe-to-Spend or EMI affordability.
