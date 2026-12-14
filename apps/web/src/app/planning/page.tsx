@@ -11,10 +11,11 @@ import {
   type RecurringRuleDto,
   TransactionType,
 } from '@spendwise/shared';
+import { DocumentVaultPanel } from '@/components/DocumentVaultPanel';
 import { HygieneTab, IndiaTaxTab, SalaryTab } from '@/components/PlanningExtras';
 import { ApiClientError, apiFetch, getStoredUser } from '@/lib/api-client';
 
-type PlanningTab = 'credit' | 'salary' | 'tax' | 'hygiene';
+type PlanningTab = 'credit' | 'salary' | 'tax' | 'hygiene' | 'vault';
 
 export default function PlanningPage(): React.ReactElement {
   const [activeTab, setActiveTab] = useState<PlanningTab>('credit');
@@ -151,6 +152,7 @@ export default function PlanningPage(): React.ReactElement {
             { id: 'salary', label: 'Salary & Bonuses' },
             { id: 'tax', label: 'India Tax 2026-27' },
             { id: 'hygiene', label: 'Protection & Nominees' },
+            { id: 'vault', label: 'Document Vault' },
           ] as const
         ).map((tab) => (
           <button
@@ -171,6 +173,7 @@ export default function PlanningPage(): React.ReactElement {
       {activeTab === 'salary' && <SalaryTab />}
       {activeTab === 'tax' && <IndiaTaxTab />}
       {activeTab === 'hygiene' && <HygieneTab />}
+      {activeTab === 'vault' && <DocumentVaultPanel />}
 
       {activeTab === 'credit' && error && (
         <div

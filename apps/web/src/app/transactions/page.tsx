@@ -9,6 +9,7 @@ import {
   type TransactionDto,
   TransactionType,
 } from '@spendwise/shared';
+import { CsvImportPanel } from '@/components/CsvImportPanel';
 import { ApiClientError, apiFetch, getStoredUser } from '@/lib/api-client';
 
 function getTypeBadge(type: string): { label: string; className: string } {
@@ -258,6 +259,8 @@ export default function TransactionsPage(): React.ReactElement {
           </div>
         )}
       </section>
+
+      {accounts.length > 0 && <CsvImportPanel accounts={accounts} />}
     </div>
   );
 }
