@@ -5,6 +5,7 @@ import {
   BucketType,
   CategoryKind,
   LifeStageMode,
+  RecurringCadence,
   SUPPORTED_CURRENCY_CODES,
   TransactionType,
 } from './enums.js';
@@ -117,6 +118,19 @@ export const XirrRequestSchema = z.object({
     .min(2),
 });
 
+export const CreateRecurringRuleSchema = z.object({
+  accountId: z.string().uuid(),
+  counterpartyAccountId: z.string().uuid().optional(),
+  categoryId: z.string().uuid().optional(),
+  title: z.string().trim().min(1).max(120),
+  transactionType: z.nativeEnum(TransactionType),
+  amount: PositiveDecimalMoneyStringSchema,
+  currency: z.enum(SUPPORTED_CURRENCY_CODES).default('INR'),
+  cadence: z.nativeEnum(RecurringCadence).default(RecurringCadence.MONTHLY),
+  nextDueAt: z.string().datetime(),
+  isEmi: z.boolean().default(false),
+});
+
 export const RegisterSchema = z.object({
   email: z.string().trim().email('Valid email address is required').toLowerCase(),
   displayName: z.string().trim().min(2, 'Display name must be at least 2 characters').max(80),
@@ -183,3 +197,4 @@ export type StrategyProfileDto = z.infer<typeof StrategyProfileSchema>;
 export type CreateBucketDto = z.infer<typeof CreateBucketSchema>;
 export type SipProjectionRequestDto = z.infer<typeof SipProjectionRequestSchema>;
 export type XirrRequestDto = z.infer<typeof XirrRequestSchema>;
+export type CreateRecurringRuleDto = z.infer<typeof CreateRecurringRuleSchema>;

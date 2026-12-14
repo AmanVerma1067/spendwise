@@ -212,3 +212,49 @@ export interface SipProjectionDto {
 export interface XirrResponseDto {
   annualizedReturnPct: number;
 }
+
+export interface CreditCardHealthDto {
+  accountId: string;
+  name: string;
+  accountType: string;
+  currency: string;
+  currentLiability: string;
+  creditLimit: string | null;
+  utilizationPct: number | null;
+  utilizationAlert: boolean;
+  minimumDueWarning: string | null;
+}
+
+export interface CreditHealthDto {
+  currency: string;
+  utilizationThresholdPct: number;
+  emiCeilingPct: number;
+  monthlyGuaranteedIncome: string;
+  monthlyEmiTotal: string;
+  emiRatioPct: number;
+  emiCeilingAlert: boolean;
+  cards: CreditCardHealthDto[];
+}
+
+export interface RecurringRuleDto {
+  id: string;
+  userId: string;
+  accountId: string;
+  counterpartyAccountId: string | null;
+  categoryId: string | null;
+  title: string;
+  transactionType: string;
+  amount: string;
+  currency: string;
+  cadence: string;
+  nextDueAt: string;
+  isEmi: boolean;
+  isActive: boolean;
+  lastRunAt: string | null;
+}
+
+export interface UpcomingObligationsDto {
+  currency: string;
+  totalUpcomingAmount: string;
+  items: RecurringRuleDto[];
+}

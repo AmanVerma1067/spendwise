@@ -8,10 +8,12 @@ import {
   CreateAccountSchema,
   CreateBucketSchema,
   CreateCategorySchema,
+  CreateRecurringRuleSchema,
   CreateTransactionSchema,
   LifeStageMode,
   LoginSchema,
   MonthlySummaryQuerySchema,
+  RecurringCadence,
   RegisterSchema,
   SipProjectionRequestSchema,
   StrategyProfileSchema,
@@ -142,4 +144,19 @@ test('StrategyProfileSchema, CreateBucketSchema, and XirrRequestSchema validate 
     true,
   );
   assert.equal(XirrRequestSchema.safeParse({ cashflows: [{ amount: -100, date: '2026-01-01' }] }).success, false);
+});
+
+test('CreateRecurringRuleSchema validates EMI and cadence defaults', () => {
+  const res = CreateRecurringRuleSchema.safeParse({
+    accountId: ACCOUNT_A,
+    title: 'Education Loan EMI',
+    transactionType: TransactionType.EXPENSE,
+    amount: '4500.00',
+    nextDueAt: '2026-12-25T09:00:00.000Z',
+    isEmi: true,
+  });
+  assert.equal(res.success, true);
+  if (res.success) {
+    assert.equal(res.data.cadence, RecurringCadence.MONTHLY);
+  }
 });
