@@ -23,10 +23,10 @@
 
 ## Milestone 2.2: Credit Hygiene, EMI Ceiling & Recurring Obligations
 
-- [ ] `[Shared]` `[P0]` Define `CreditHealthDto`, `RecurringRuleDto`, and `UpcomingObligationsDto`.
-- [ ] `[Backend]` `[P0]` Add `recurring_rules` Drizzle schema + idempotent processor runnable via BullMQ `recurring-transactions` worker or secured `CRON_SECRET` HTTP endpoint (for \$0 serverless deployments).
-- [ ] `[Backend]` `[P0]` Implement `GET /api/v1/credit/health` computing per-card utilization (`<30%` warning), Total Due vs. Minimum Due warning, and total EMIs vs. configurable EMI ceiling (`<30%` take-home).
-- [ ] `[Frontend]` `[P0]` Build Upcoming Obligations panel on Overview + Credit Card & EMI Health cards on `/planning`.
+- [x] `[Shared]` `[P0]` Define `CreditHealthDto`, `RecurringRuleDto`, and `UpcomingObligationsDto`.
+- [x] `[Backend]` `[P0]` Add `recurring_rules` Drizzle schema + idempotent processor runnable via BullMQ `recurring-transactions` worker or secured `CRON_SECRET` HTTP endpoint (for \$0 serverless deployments).
+- [x] `[Backend]` `[P0]` Implement `GET /api/v1/credit/health` computing per-card utilization (`<30%` warning), Total Due vs. Minimum Due warning, and total EMIs vs. configurable EMI ceiling (`<30%` take-home).
+- [x] `[Frontend]` `[P0]` Build Upcoming Obligations panel on Overview + Credit Card & EMI Health cards on `/planning`.
 
 ### Milestone 2.2 Definition of Done & Verification Tests
 - **DoD:** Recurring bills materialize idempotently once per due cycle; high utilization (`>=30%`) and high EMI ratios surface deterministic alerts.
