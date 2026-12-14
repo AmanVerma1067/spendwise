@@ -6,6 +6,7 @@ import {
   type AccountSummaryDto,
   type MonthlySummaryDto,
   type SafeToSpendDto,
+  type UpcomingObligationsDto,
 } from '@spendwise/shared';
 import { ApiClientError, apiFetch, getStoredUser } from '@/lib/api-client';
 
@@ -43,6 +44,7 @@ export default function HomePage(): React.ReactElement {
   const [safeToSpend, setSafeToSpend] = useState<SafeToSpendDto | null>(null);
   const [monthly, setMonthly] = useState<MonthlySummaryDto | null>(null);
   const [accountSummary, setAccountSummary] = useState<AccountSummaryDto | null>(null);
+  const [upcoming, setUpcoming] = useState<UpcomingObligationsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
@@ -56,14 +58,16 @@ export default function HomePage(): React.ReactElement {
     setLoading(true);
     setError(null);
     try {
-      const [sts, ms, accSum] = await Promise.all([
+      const [sts, ms, accSum, upc] = await Promise.all([
         apiFetch<SafeToSpendDto>('/analytics/safe-to-spend'),
         apiFetch<MonthlySummaryDto>('/analytics/monthly-summary'),
         apiFetch<AccountSummaryDto>('/accounts/summary'),
+        apiFetch<UpcomingObligationsDto>('/recurring/upcoming'),
       ]);
       setSafeToSpend(sts);
       setMonthly(ms);
       setAccountSummary(accSum);
+      setUpcoming(upc);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Failed to load dashboard');
     } finally {
@@ -285,6 +289,41 @@ export default function HomePage(): React.ReactElement {
           )}
         </section>
       </div>
+
+      {upcoming && (
+        <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">Upcoming Obligations (Next 30 Days)</h2>
+            <Link
+              href="/planning"
+              className="text-xs font-semibold text-teal-700 dark:text-teal-400"
+            >
+              Manage schedules
+            </Link>
+          </div>
+          {upcoming.items.length === 0 ? (
+            <p className="mt-2 text-sm text-[var(--text-muted)]">
+              No upcoming recurring bills or EMIs in the next 30 days.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-[var(--surface-border)] text-sm">
+              {upcoming.items.slice(0, 5).map((item) => (
+                <li key={item.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-medium">{item.title}</p>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Due {new Date(item.nextDueAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <span className="font-mono font-semibold">
+                    {item.currency} {item.amount}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   );
 }
