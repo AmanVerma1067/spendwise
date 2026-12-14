@@ -367,13 +367,15 @@ export class StrategyService {
       currentMonthlySip *= 1 + dto.annualStepUpPct / 100;
     }
 
-    const estimatedGain = portfolioValue - totalInvested;
+    const totalInvestedMinor = Math.round(totalInvested * 100);
+    const projectedMinor = Math.round(portfolioValue * 100);
+    const estimatedGainMinor = projectedMinor - totalInvestedMinor;
     const ruleOf72Years = Math.round((72 / dto.annualReturnPct) * 10) / 10;
 
     return {
-      totalInvested: totalInvested.toFixed(2),
-      projectedValue: portfolioValue.toFixed(2),
-      estimatedGain: estimatedGain.toFixed(2),
+      totalInvested: (totalInvestedMinor / 100).toFixed(2),
+      projectedValue: (projectedMinor / 100).toFixed(2),
+      estimatedGain: (estimatedGainMinor / 100).toFixed(2),
       ruleOf72Years,
     };
   }
