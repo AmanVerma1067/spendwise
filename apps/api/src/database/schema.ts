@@ -1,6 +1,7 @@
 import { desc, sql } from 'drizzle-orm';
 import {
   AnyPgColumn,
+  bigint,
   boolean,
   char,
   check,
@@ -80,6 +81,14 @@ export const insurancePolicyTypeEnum = pgEnum('insurance_policy_type', [
   'HEALTH_EMPLOYER',
   'HEALTH_PERSONAL',
   'TERM_LIFE',
+]);
+
+export const documentCategoryEnum = pgEnum('document_category', [
+  'PAYSLIP',
+  'STATEMENT',
+  'INSURANCE',
+  'TAX',
+  'RECEIPT',
 ]);
 
 export const users = pgTable('users', {
@@ -385,3 +394,21 @@ export const epfAccounts = pgTable('epf_accounts', {
   nomineeAdded: boolean('nominee_added').notNull().default(false),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const documents = pgTable(
+  'documents',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    category: documentCategoryEnum('category').notNull(),
+    s3Key: text('s3_key').notNull().unique(),
+    originalFilename: text('original_filename').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+    sha256: text('sha256'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('documents_user_idx').on(table.userId)],
+);
