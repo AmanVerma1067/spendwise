@@ -38,13 +38,13 @@
 
 ## Milestone 1.3: Deterministic Ledger, Transfers & Credit-Card Settlements
 
-- [ ] `[Shared]` `[P0]` Finalize `CreateTransactionSchema`, `TransactionFilterSchema`, and `CursorPage<TransactionDto>`.
-- [ ] `[Backend]` `[P0]` Add `categories`, `transactions`, and `idempotency_keys` Drizzle tables + `CHECK` constraints + partial unique index on `external_ref_hash`.
-- [ ] `[Backend]` `[P0]` Implement `LedgerService` inside `db.transaction()` with ascending UUID `SELECT ... FOR UPDATE` row locking and `Idempotency-Key` replay handling.
-- [ ] `[Backend]` `[P0]` Implement `GET /api/v1/transactions` with keyset cursor pagination `(occurred_at DESC, id DESC)` and filters (account, category, type, date range).
-- [ ] `[Backend]` `[P1]` Seed default generic starter categories on user registration (customizable/deletable per user).
-- [ ] `[Frontend]` `[P0]` Wire the mobile Quick-Add FAB (`2–3` tap flow) to `POST /api/v1/transactions` with client-generated `Idempotency-Key`.
-- [ ] `[Frontend]` `[P0]` Build `/transactions` cursor-paginated timeline with clear badges distinguishing `TRANSFER` and `CREDIT_CARD_PAYMENT` from `EXPENSE`.
+- [x] `[Shared]` `[P0]` Finalize `CreateTransactionSchema`, `TransactionFilterSchema`, and `CursorPage<TransactionDto>`.
+- [x] `[Backend]` `[P0]` Add `categories`, `transactions`, and `idempotency_keys` Drizzle tables + `CHECK` constraints + partial unique index on `external_ref_hash`.
+- [x] `[Backend]` `[P0]` Implement `LedgerService` inside `db.transaction()` with ascending UUID `SELECT ... FOR UPDATE` row locking and `Idempotency-Key` replay handling.
+- [x] `[Backend]` `[P0]` Implement `GET /api/v1/transactions` with keyset cursor pagination `(occurred_at DESC, id DESC)` and filters (account, category, type, date range).
+- [x] `[Backend]` `[P1]` Seed default generic starter categories on user registration (customizable/deletable per user).
+- [x] `[Frontend]` `[P0]` Wire the mobile Quick-Add FAB (`2–3` tap flow) to `POST /api/v1/transactions` with client-generated `Idempotency-Key`.
+- [x] `[Frontend]` `[P0]` Build `/transactions` cursor-paginated timeline with clear badges distinguishing `TRANSFER` and `CREDIT_CARD_PAYMENT` from `EXPENSE`.
 
 ### Milestone 1.3 Definition of Done & Verification Tests
 - **DoD:** Every balance change is atomic, idempotent, and obeys transfer and credit-card settlement invariants.
