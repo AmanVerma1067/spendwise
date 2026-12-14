@@ -58,11 +58,11 @@
 
 ## Milestone 1.4: Monthly Cashflow, Budgets & Mobile Safe-to-Spend Dashboard
 
-- [ ] `[Shared]` `[P0]` Define `MonthlySummaryDto`, `CategorySpendDto`, and `SafeToSpendDto` contracts.
-- [ ] `[Backend]` `[P0]` Implement deterministic SQL aggregation endpoint `GET /api/v1/analytics/monthly-summary?month=YYYY-MM` (income, expense, savings rate, category breakdown, budget utilization).
-- [ ] `[Backend]` `[P0]` Implement `GET /api/v1/analytics/safe-to-spend` using user's liquid checking balance, remaining days in month, and upcoming unpaid essentials.
-- [ ] `[Frontend]` `[P0]` Replace `/` overview placeholders with live Daily Safe-to-Spend card, Monthly Income vs. Spend summary, Top Categories chart, and PWA offline shell polish.
-- [ ] `[Frontend]` `[P1]` Add Playwright E2E smoke suite running at `375x812` mobile viewport and `1280x800` desktop viewport.
+- [x] `[Shared]` `[P0]` Define `MonthlySummaryDto`, `CategorySpendDto`, and `SafeToSpendDto` contracts.
+- [x] `[Backend]` `[P0]` Implement deterministic SQL aggregation endpoint `GET /api/v1/analytics/monthly-summary?month=YYYY-MM` (income, expense, savings rate, category breakdown, budget utilization).
+- [x] `[Backend]` `[P0]` Implement `GET /api/v1/analytics/safe-to-spend` using user's liquid checking balance, remaining days in month, and upcoming unpaid essentials.
+- [x] `[Frontend]` `[P0]` Replace `/` overview placeholders with live Daily Safe-to-Spend card, Monthly Income vs. Spend summary, Top Categories chart, and PWA offline shell polish.
+- [x] `[Frontend]` `[P1]` Add Playwright E2E smoke suite running at `375x812` mobile viewport and `1280x800` desktop viewport.
 
 ### Milestone 1.4 Definition of Done & Verification Tests
 - **DoD:** Overview page accurately answers Questions 1–4 from live PostgreSQL state and works smoothly on mobile and desktop viewports.
