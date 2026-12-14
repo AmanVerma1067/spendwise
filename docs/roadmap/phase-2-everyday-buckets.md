@@ -55,10 +55,10 @@
 
 ## Milestone 2.4: Private Document Vault & Statement CSV Import v1
 
-- [ ] `[Shared]` `[P0]` Define `CreatePresignedUploadSchema`, `DocumentDto`, and `CsvImportPreviewDto`.
-- [ ] `[Backend]` `[P0]` Add `documents` Drizzle table and S3-compatible presigned URL service (`<= 5 min` expiry, strict `user_id` prefix) supporting MinIO locally and Cloudflare R2 / Supabase Storage in production.
-- [ ] `[Backend]` `[P0]` Implement CSV Import v1 endpoint parsing `data/samples/sample_bank_statement.csv` with preview, duplicate detection, and manual confirm commit.
-- [ ] `[Frontend]` `[P0]` Build Document Vault upload/preview drawer and CSV Import v1 mapping/confirmation flow.
+- [x] `[Shared]` `[P0]` Define `CreatePresignedUploadSchema`, `DocumentDto`, and `CsvImportPreviewDto`.
+- [x] `[Backend]` `[P0]` Add `documents` Drizzle table and S3-compatible presigned URL service (`<= 5 min` expiry, strict `user_id` prefix) supporting MinIO locally and Cloudflare R2 / Supabase Storage in production.
+- [x] `[Backend]` `[P0]` Implement CSV Import v1 endpoint parsing `data/samples/sample_bank_statement.csv` with preview, duplicate detection, and manual confirm commit.
+- [x] `[Frontend]` `[P0]` Build Document Vault upload/preview drawer and CSV Import v1 mapping/confirmation flow.
 
 ### Milestone 2.4 Definition of Done & Verification Tests
 - **DoD:** Payslips, policies, and statements store privately in MinIO/S3; CSV Import v1 imports valid sample rows without duplicating previously imported transactions.
