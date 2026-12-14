@@ -6,11 +6,11 @@
 
 ## Milestone 1.1: Authentication & Multi-User Isolation
 
-- [ ] `[Shared]` `[P0]` Define `RegisterSchema`, `LoginSchema`, `AuthSessionResponse`, and `UserProfileDto` in `packages/shared`.
-- [ ] `[Backend]` `[P0]` Implement Drizzle tables `users` and `refresh_sessions` and generate initial SQL migration.
-- [ ] `[Backend]` `[P0]` Build `AuthModule` with `Argon2id` password hashing, short-lived access JWT (`15m`), rotating refresh tokens (`7d`), and session revocation (`POST /api/v1/auth/logout`).
-- [ ] `[Backend]` `[P0]` Add `JwtAuthGuard`, `@CurrentUser()` decorator, and per-IP auth rate limiting.
-- [ ] `[Frontend]` `[P0]` Build mobile-first `/login` and `/register` pages with accessible form validation and session token refresh interceptor.
+- [x] `[Shared]` `[P0]` Define `RegisterSchema`, `LoginSchema`, `AuthSessionResponse`, and `UserProfileDto` in `packages/shared`.
+- [x] `[Backend]` `[P0]` Implement Drizzle tables `users` and `refresh_sessions` and generate initial SQL migration.
+- [x] `[Backend]` `[P0]` Build `AuthModule` with `Argon2id` password hashing, short-lived access JWT (`15m`), rotating refresh tokens (`7d`), and session revocation (`POST /api/v1/auth/logout`).
+- [x] `[Backend]` `[P0]` Add `JwtAuthGuard`, `@CurrentUser()` decorator, and per-IP auth rate limiting.
+- [x] `[Frontend]` `[P0]` Build mobile-first `/login` and `/register` pages with accessible form validation and session token refresh interceptor.
 
 ### Milestone 1.1 Definition of Done & Verification Tests
 - **DoD:** Users can register, sign in across two browsers/devices, refresh tokens seamlessly, and revoke sessions.
