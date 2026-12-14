@@ -11,9 +11,13 @@ import {
   type RecurringRuleDto,
   TransactionType,
 } from '@spendwise/shared';
+import { HygieneTab, IndiaTaxTab, SalaryTab } from '@/components/PlanningExtras';
 import { ApiClientError, apiFetch, getStoredUser } from '@/lib/api-client';
 
+type PlanningTab = 'credit' | 'salary' | 'tax' | 'hygiene';
+
 export default function PlanningPage(): React.ReactElement {
+  const [activeTab, setActiveTab] = useState<PlanningTab>('credit');
   const [signedIn, setSignedIn] = useState(false);
   const [loading, setLoading] = useState(true);
   const [creditHealth, setCreditHealth] = useState<CreditHealthDto | null>(null);
@@ -133,13 +137,42 @@ export default function PlanningPage(): React.ReactElement {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Credit Hygiene, EMIs & Planning</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Credit Hygiene, Salary, Tax & Protection</h1>
         <p className="text-sm text-[var(--text-muted)]">
-          Monitors &lt;30% card utilization, Total Due vs. Minimum Due, and EMI affordability.
+          Monitors &lt;30% card utilization, EMI affordability, India Tax 2026–27 estimates, and
+          nominee hygiene.
         </p>
       </div>
 
-      {error && (
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            { id: 'credit', label: 'Credit & EMIs' },
+            { id: 'salary', label: 'Salary & Bonuses' },
+            { id: 'tax', label: 'India Tax 2026-27' },
+            { id: 'hygiene', label: 'Protection & Nominees' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold border cursor-pointer ${
+              activeTab === tab.id
+                ? 'bg-teal-700 text-white border-teal-700'
+                : 'border-[var(--surface-border)] text-[var(--text-muted)]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'salary' && <SalaryTab />}
+      {activeTab === 'tax' && <IndiaTaxTab />}
+      {activeTab === 'hygiene' && <HygieneTab />}
+
+      {activeTab === 'credit' && error && (
         <div
           role="alert"
           className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
@@ -149,7 +182,7 @@ export default function PlanningPage(): React.ReactElement {
       )}
 
       {/* Credit & EMI Health */}
-      {creditHealth && (
+      {activeTab === 'credit' && creditHealth && (
         <div className="grid gap-4 md:grid-cols-2">
           <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5">
             <div className="flex items-center justify-between">
@@ -213,6 +246,7 @@ export default function PlanningPage(): React.ReactElement {
       )}
 
       {/* Recurring Bills & EMIs */}
+      {activeTab === 'credit' && (
       <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5">
         <h2 className="text-base font-semibold">Recurring Bills, Subscriptions & EMIs</h2>
 
@@ -323,6 +357,7 @@ export default function PlanningPage(): React.ReactElement {
           </ul>
         )}
       </section>
+      )}
     </div>
   );
 }
