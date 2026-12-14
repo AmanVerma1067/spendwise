@@ -22,11 +22,11 @@
 
 ## Milestone 1.2: Accounts, 3-Account Wall & FD-Backed Collateral
 
-- [ ] `[Shared]` `[P0]` Finalize `CreateAccountSchema`, `UpdateAccountSchema`, and `AccountSummaryDto` (separating liquid vs. locked vs. liability vs. invested).
-- [ ] `[Backend]` `[P0]` Add `accounts` Drizzle schema + constraints (`credit_limit > 0`, `collateral_fd_account_id <> id`) and generate migration.
-- [ ] `[Backend]` `[P0]` Implement `AccountsModule` (`POST/GET/PATCH/DELETE /api/v1/accounts`) with strict `user_id` ownership checks and nominee flag metadata.
-- [ ] `[Backend]` `[P0]` Implement deterministic `GET /api/v1/accounts/summary` computing Liquid Cash, Locked Collateral (`COLLATERAL_FD`), Credit Liability, and Net Worth.
-- [ ] `[Frontend]` `[P0]` Build `/accounts` management UI grouped by 3-Account Wall (`INCOME_BILLS`, `EMERGENCY_SHIELD`, `INVESTMENTS`, plus Credit & Collateral).
+- [x] `[Shared]` `[P0]` Finalize `CreateAccountSchema`, `UpdateAccountSchema`, and `AccountSummaryDto` (separating liquid vs. locked vs. liability vs. invested).
+- [x] `[Backend]` `[P0]` Add `accounts` Drizzle schema + constraints (`credit_limit > 0`, `collateral_fd_account_id <> id`) and generate migration.
+- [x] `[Backend]` `[P0]` Implement `AccountsModule` (`POST/GET/PATCH/DELETE /api/v1/accounts`) with strict `user_id` ownership checks and nominee flag metadata.
+- [x] `[Backend]` `[P0]` Implement deterministic `GET /api/v1/accounts/summary` computing Liquid Cash, Locked Collateral (`COLLATERAL_FD`), Credit Liability, and Net Worth.
+- [x] `[Frontend]` `[P0]` Build `/accounts` management UI grouped by 3-Account Wall (`INCOME_BILLS`, `EMERGENCY_SHIELD`, `INVESTMENTS`, plus Credit & Collateral).
 
 ### Milestone 1.2 Definition of Done & Verification Tests
 - **DoD:** Users can create bank accounts, secured/unsecured credit cards, and FDs; locked collateral FDs are never counted inside Liquid Emergency Cash.
