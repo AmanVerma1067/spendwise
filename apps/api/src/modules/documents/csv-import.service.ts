@@ -1,0 +1,247 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  type CsvImportCommitResultDto,
+  type CsvImportPreviewDto,
+  type CsvImportPreviewRowDto,
+  type CsvImportRejectedRowDto,
+  TransactionType,
+} from '@spendwise/shared';
+import { and, eq, inArray } from 'drizzle-orm';
+import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
+import { DatabaseService } from '../../database/database.service';
+import { accounts, transactions } from '../../database/schema';
+import { sha256Hex } from '../auth/crypto.util';
+
+@Injectable()
+export class CsvImportService {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  async previewCsv(
+    userId: string,
+    accountId: string,
+    csvContent: string,
+  ): Promise<CsvImportPreviewDto> {
+    await this.assertOwnedAccount(userId, accountId);
+
+    const parsed = CsvImportService.parseCsvRows(accountId, csvContent, new Set());
+    if (parsed.validRows.length === 0) {
+      return parsed;
+    }
+
+    const hashes = parsed.validRows.map((r) => r.externalRefHash);
+    const existing = await this.databaseService.db
+      .select({ externalRefHash: transactions.externalRefHash })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, userId),
+          eq(transactions.accountId, accountId),
+          inArray(transactions.externalRefHash, hashes),
+        ),
+      );
+
+    const existingSet = new Set(
+      existing.map((e) => e.externalRefHash).filter((v): v is string => Boolean(v)),
+    );
+
+    const updatedValid = parsed.validRows.map((row) => ({
+      ...row,
+      isDuplicate: existingSet.has(row.externalRefHash),
+    }));
+
+    return {
+      accountId,
+      totalRows: parsed.totalRows,
+      validRows: updatedValid,
+      rejectedRows: parsed.rejectedRows,
+      duplicateCount: updatedValid.filter((r) => r.isDuplicate).length,
+    };
+  }
+
+  async commitCsv(
+    userId: string,
+    accountId: string,
+    csvContent: string,
+  ): Promise<CsvImportCommitResultDto> {
+    const preview = await this.previewCsv(userId, accountId, csvContent);
+    const toImport = preview.validRows.filter((row) => !row.isDuplicate);
+
+    if (toImport.length === 0) {
+      return {
+        importedCount: 0,
+        skippedDuplicateCount: preview.duplicateCount,
+        rejectedCount: preview.rejectedRows.length,
+      };
+    }
+
+    return this.databaseService.db.transaction(async (tx) => {
+      const [acc] = await tx
+        .select()
+        .from(accounts)
+        .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+        .for('update')
+        .limit(1);
+
+      if (!acc) {
+        throw new NotFoundException('Account not found');
+      }
+
+      let balanceMinor = parseMoneyToMinor(acc.currentBalance);
+      for (const row of toImport) {
+        const amtMinor = parseMoneyToMinor(row.amount);
+        balanceMinor += row.transactionType === TransactionType.INCOME ? amtMinor : -amtMinor;
+      }
+
+      await tx
+        .insert(transactions)
+        .values(
+          toImport.map((row) => ({
+            userId,
+            accountId,
+            transactionType: row.transactionType as TransactionType,
+            amount: row.amount,
+            currency: row.currency,
+            occurredAt: new Date(row.occurredAt),
+            merchantRaw: row.description,
+            notes: row.referenceNo ? `CSV Ref: ${row.referenceNo}` : 'CSV Import v1',
+            externalRefHash: row.externalRefHash,
+          })),
+        )
+        .onConflictDoNothing();
+
+      await tx
+        .update(accounts)
+        .set({ currentBalance: formatMinorToMoney(balanceMinor), updatedAt: new Date() })
+        .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)));
+
+      return {
+        importedCount: toImport.length,
+        skippedDuplicateCount: preview.duplicateCount,
+        rejectedCount: preview.rejectedRows.length,
+      };
+    });
+  }
+
+  /**
+   * Pure deterministic CSV parser supporting bank statements like
+   * data/samples/sample_bank_statement.csv.
+   */
+  static parseCsvRows(
+    accountId: string,
+    csvContent: string,
+    existingHashes: Set<string>,
+  ): CsvImportPreviewDto {
+    const lines = csvContent
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+
+    if (lines.length < 2) {
+      throw new BadRequestException('CSV must contain a header row and at least one data row');
+    }
+
+    const header = lines[0]!.split(',').map((h) => h.trim().toLowerCase());
+    const idxDate = header.indexOf('txn_date');
+    const idxDesc = header.indexOf('description');
+    const idxRef = header.indexOf('reference_no');
+    const idxDebit = header.indexOf('debit_amount');
+    const idxCredit = header.indexOf('credit_amount');
+    const idxCurrency = header.indexOf('currency');
+
+    if (idxDate === -1 || idxDesc === -1 || (idxDebit === -1 && idxCredit === -1)) {
+      throw new BadRequestException(
+        'CSV header must include txn_date, description, and debit_amount/credit_amount',
+      );
+    }
+
+    const validRows: CsvImportPreviewRowDto[] = [];
+    const rejectedRows: CsvImportRejectedRowDto[] = [];
+
+    for (let i = 1; i < lines.length; i++) {
+      const rawLine = lines[i]!;
+      const cols = rawLine.split(',').map((c) => c.trim());
+      const rowNumber = i + 1;
+
+      const rawDate = cols[idxDate] ?? '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate) || Number.isNaN(Date.parse(`${rawDate}T00:00:00Z`))) {
+        rejectedRows.push({
+          rowNumber,
+          rawRow: rawLine,
+          errorCode: 'INVALID_DATE',
+          errorMessage: `Invalid txn_date "${rawDate}" (expected YYYY-MM-DD)`,
+        });
+        continue;
+      }
+
+      const debitRaw = idxDebit !== -1 ? (cols[idxDebit] ?? '') : '';
+      const creditRaw = idxCredit !== -1 ? (cols[idxCredit] ?? '') : '';
+      const hasDebit = debitRaw.length > 0;
+      const hasCredit = creditRaw.length > 0;
+
+      if (hasDebit === hasCredit) {
+        rejectedRows.push({
+          rowNumber,
+          rawRow: rawLine,
+          errorCode: 'INVALID_AMOUNT',
+          errorMessage: 'Exactly one of debit_amount or credit_amount must be populated',
+        });
+        continue;
+      }
+
+      const rawAmount = hasCredit ? creditRaw : debitRaw;
+      if (!/^\d+(\.\d{1,2})?$/.test(rawAmount) || Number(rawAmount) <= 0) {
+        rejectedRows.push({
+          rowNumber,
+          rawRow: rawLine,
+          errorCode: 'INVALID_AMOUNT',
+          errorMessage: `Invalid monetary amount "${rawAmount}"`,
+        });
+        continue;
+      }
+
+      const transactionType = hasCredit ? TransactionType.INCOME : TransactionType.EXPENSE;
+      const description = cols[idxDesc] ?? 'Bank entry';
+      const referenceNo = idxRef !== -1 ? (cols[idxRef] ?? '') : '';
+      const currency = (idxCurrency !== -1 && cols[idxCurrency] ? cols[idxCurrency]! : 'INR')
+        .toUpperCase()
+        .slice(0, 3);
+
+      const amount = formatMinorToMoney(parseMoneyToMinor(rawAmount));
+      const externalRefHash = sha256Hex(
+        `${accountId}|${rawDate}|${referenceNo}|${amount}|${transactionType}|${description}`,
+      );
+
+      validRows.push({
+        rowNumber,
+        occurredAt: `${rawDate}T00:00:00.000Z`,
+        description,
+        referenceNo,
+        transactionType,
+        amount,
+        currency,
+        externalRefHash,
+        isDuplicate: existingHashes.has(externalRefHash),
+      });
+    }
+
+    return {
+      accountId,
+      totalRows: lines.length - 1,
+      validRows,
+      rejectedRows,
+      duplicateCount: validRows.filter((r) => r.isDuplicate).length,
+    };
+  }
+
+  private async assertOwnedAccount(userId: string, accountId: string): Promise<void> {
+    const [acc] = await this.databaseService.db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+      .limit(1);
+
+    if (!acc) {
+      throw new NotFoundException('Account not found');
+    }
+  }
+}
