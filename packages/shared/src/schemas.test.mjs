@@ -9,9 +9,12 @@ import {
   CreateBucketSchema,
   CreateCategorySchema,
   CreateInsurancePolicySchema,
+  CreatePresignedUploadSchema,
   CreateRecurringRuleSchema,
   CreateSalaryRecordSchema,
   CreateTransactionSchema,
+  CsvImportRequestSchema,
+  DocumentCategory,
   IndiaTaxEstimateRequestSchema,
   InsurancePolicyType,
   LifeStageMode,
@@ -186,6 +189,25 @@ test('CreateSalaryRecordSchema, IndiaTaxEstimateRequestSchema, and CreateInsuran
       sumInsured: '500000.00',
       roomRentCap: 'No cap',
       copayPct: 0,
+    }).success,
+    true,
+  );
+});
+
+test('CreatePresignedUploadSchema and CsvImportRequestSchema validate vault and CSV payloads', () => {
+  assert.equal(
+    CreatePresignedUploadSchema.safeParse({
+      category: DocumentCategory.PAYSLIP,
+      filename: 'nov_payslip.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 102400,
+    }).success,
+    true,
+  );
+  assert.equal(
+    CsvImportRequestSchema.safeParse({
+      accountId: ACCOUNT_A,
+      csvContent: 'txn_date,description\n2026-11-01,Test',
     }).success,
     true,
   );

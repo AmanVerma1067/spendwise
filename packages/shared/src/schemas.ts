@@ -4,6 +4,7 @@ import {
   AccountWallTag,
   BucketType,
   CategoryKind,
+  DocumentCategory,
   InsurancePolicyType,
   LifeStageMode,
   RecurringCadence,
@@ -177,6 +178,27 @@ export const UpsertEpfAccountSchema = z.object({
   nomineeAdded: z.boolean().default(false),
 });
 
+export const CreatePresignedUploadSchema = z.object({
+  category: z.nativeEnum(DocumentCategory),
+  filename: z.string().trim().min(1).max(160),
+  mimeType: z
+    .enum([
+      'application/pdf',
+      'text/csv',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'image/png',
+      'image/jpeg',
+    ])
+    .default('application/pdf'),
+  sizeBytes: z.number().int().min(1).max(20 * 1024 * 1024),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+});
+
+export const CsvImportRequestSchema = z.object({
+  accountId: z.string().uuid(),
+  csvContent: z.string().min(1).max(2 * 1024 * 1024),
+});
+
 export const RegisterSchema = z.object({
   email: z.string().trim().email('Valid email address is required').toLowerCase(),
   displayName: z.string().trim().min(2, 'Display name must be at least 2 characters').max(80),
@@ -249,3 +271,5 @@ export type IndiaTaxEstimateRequestDto = z.infer<typeof IndiaTaxEstimateRequestS
 export type UpdateTaxChecklistDto = z.infer<typeof UpdateTaxChecklistSchema>;
 export type CreateInsurancePolicyDto = z.infer<typeof CreateInsurancePolicySchema>;
 export type UpsertEpfAccountDto = z.infer<typeof UpsertEpfAccountSchema>;
+export type CreatePresignedUploadDto = z.infer<typeof CreatePresignedUploadSchema>;
+export type CsvImportRequestDto = z.infer<typeof CsvImportRequestSchema>;

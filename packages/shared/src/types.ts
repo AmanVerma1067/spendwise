@@ -323,3 +323,59 @@ export interface HygieneOverviewDto {
   epf: EpfAccountDto | null;
   policies: InsurancePolicyDto[];
 }
+
+export interface DocumentDto {
+  id: string;
+  userId: string;
+  category: string;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  s3Key: string;
+  createdAt: string;
+}
+
+export interface PresignedUploadResponseDto {
+  document: DocumentDto;
+  uploadUrl: string;
+  expiresInSeconds: number;
+}
+
+export interface PresignedDownloadResponseDto {
+  document: DocumentDto;
+  downloadUrl: string;
+  expiresInSeconds: number;
+}
+
+export interface CsvImportPreviewRowDto {
+  rowNumber: number;
+  occurredAt: string;
+  description: string;
+  referenceNo: string;
+  transactionType: string;
+  amount: string;
+  currency: string;
+  externalRefHash: string;
+  isDuplicate: boolean;
+}
+
+export interface CsvImportRejectedRowDto {
+  rowNumber: number;
+  rawRow: string;
+  errorCode: string;
+  errorMessage: string;
+}
+
+export interface CsvImportPreviewDto {
+  accountId: string;
+  totalRows: number;
+  validRows: CsvImportPreviewRowDto[];
+  rejectedRows: CsvImportRejectedRowDto[];
+  duplicateCount: number;
+}
+
+export interface CsvImportCommitResultDto {
+  importedCount: number;
+  skippedDuplicateCount: number;
+  rejectedCount: number;
+}

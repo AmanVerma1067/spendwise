@@ -78,5 +78,13 @@ export enum RecurringCadence {
   YEARLY = 'YEARLY',
 }
 
+export enum DocumentCategory {
+  PAYSLIP = 'PAYSLIP',
+  STATEMENT = 'STATEMENT',
+  INSURANCE = 'INSURANCE',
+  TAX = 'TAX',
+  RECEIPT = 'RECEIPT',
+}
+
 export const SUPPORTED_CURRENCY_CODES = ['INR', 'USD', 'EUR', 'GBP', 'SGD', 'AED'] as const;
 export type CurrencyCode = (typeof SUPPORTED_CURRENCY_CODES)[number];
