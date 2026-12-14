@@ -13,9 +13,9 @@ import {
   Plus,
   Settings,
   Wallet,
-  X,
 } from 'lucide-react';
-import { TransactionType, type UserProfileDto } from '@spendwise/shared';
+import { type UserProfileDto } from '@spendwise/shared';
+import { QuickAddModal } from '@/components/QuickAddModal';
 import { apiFetch, getStoredSession, getStoredUser, setStoredSession } from '@/lib/api-client';
 
 const NAV_ITEMS = [
@@ -208,50 +208,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
         </ul>
       </nav>
 
-      {/* Quick-Add Sheet Placeholder (Phase 1 wires to POST /api/v1/transactions) */}
-      {quickAddOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="quick-add-title"
-          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/50 p-0 md:p-4"
-        >
-          <div className="w-full md:max-w-md rounded-t-2xl md:rounded-2xl bg-[var(--surface-card)] border border-[var(--surface-border)] p-5 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h2 id="quick-add-title" className="text-base font-semibold">
-                Quick-Add Entry (Preview)
-              </h2>
-              <button
-                type="button"
-                aria-label="Close quick add dialog"
-                onClick={() => setQuickAddOpen(false)}
-                className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="text-sm text-[var(--text-muted)] mb-4">
-              Phase 1 connects this 2-tap drawer directly to the deterministic ledger API.
-              Supported entry types enforce strict transfer and credit-card settlement rules:
-            </p>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              {[
-                TransactionType.EXPENSE,
-                TransactionType.INCOME,
-                TransactionType.TRANSFER,
-                TransactionType.CREDIT_CARD_PAYMENT,
-              ].map((txType) => (
-                <div
-                  key={txType}
-                  className="rounded-xl border border-[var(--surface-border)] px-3 py-2.5 font-mono"
-                >
-                  {txType}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      <QuickAddModal open={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
     </div>
   );
 }
