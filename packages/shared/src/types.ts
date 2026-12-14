@@ -143,3 +143,72 @@ export interface SafeToSpendDto {
   creditLiability: string;
   dailySafeToSpend: string;
 }
+
+export interface AutoSweepConfig {
+  minThreshold: string | null;
+  warning: string | null;
+}
+
+export interface LifestyleInflationAlertDto {
+  triggered: boolean;
+  latestMonthlyIncome: string;
+  trailingAvgIncome: string;
+  increasePct: number;
+  message: string | null;
+}
+
+export interface BucketDto {
+  id: string;
+  userId: string;
+  bucketType: string;
+  name: string;
+  targetAmount: string;
+  targetDate: string | null;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BucketProgressDto {
+  bucket1Target: string;
+  bucket1Current: string;
+  bucket1CoveragePct: number;
+  bucket1Status: 'BUILDING' | 'FULL';
+  redirectSurplusTriggered: boolean;
+  recommendedAction: string;
+  autoSweep: AutoSweepConfig;
+  bucket2Total: string;
+  bucket3Total: string;
+  buckets: BucketDto[];
+}
+
+export interface ValuationGaugeDto {
+  currentPe: number | null;
+  lowBand: number | null;
+  highBand: number | null;
+  signal: 'UNCONFIGURED' | 'UNDERVALUED_LUMPSUM' | 'FAIR_STP' | 'EXPENSIVE_CAUTIOUS_STP';
+}
+
+export interface StrategyOverviewDto {
+  profileConfigured: boolean;
+  lifeStageMode: string;
+  currency: string;
+  monthlySurvivalBaseline: string;
+  emergencyTargetMonths: number;
+  emiCeilingPct: number;
+  creditUtilizationAlertPct: number;
+  bucketProgress: BucketProgressDto;
+  lifestyleInflationAlert: LifestyleInflationAlertDto;
+  valuationGauge: ValuationGaugeDto;
+}
+
+export interface SipProjectionDto {
+  totalInvested: string;
+  projectedValue: string;
+  estimatedGain: string;
+  ruleOf72Years: number;
+}
+
+export interface XirrResponseDto {
+  annualizedReturnPct: number;
+}

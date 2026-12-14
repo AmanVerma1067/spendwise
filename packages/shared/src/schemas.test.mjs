@@ -3,16 +3,22 @@ import test from 'node:test';
 import {
   AccountType,
   AccountWallTag,
+  BucketType,
   CategoryKind,
   CreateAccountSchema,
+  CreateBucketSchema,
   CreateCategorySchema,
   CreateTransactionSchema,
+  LifeStageMode,
   LoginSchema,
   MonthlySummaryQuerySchema,
   RegisterSchema,
+  SipProjectionRequestSchema,
+  StrategyProfileSchema,
   TransactionFilterSchema,
   TransactionType,
   UpdateAccountSchema,
+  XirrRequestSchema,
 } from '../dist/index.js';
 
 const ACCOUNT_A = '11111111-1111-4111-8111-111111111111';
@@ -111,4 +117,29 @@ test('MonthlySummaryQuerySchema validates YYYY-MM format', () => {
   assert.equal(MonthlySummaryQuerySchema.safeParse({ month: '2026-12' }).success, true);
   assert.equal(MonthlySummaryQuerySchema.safeParse({ month: '2026-13' }).success, false);
   assert.equal(MonthlySummaryQuerySchema.safeParse({}).success, true);
+});
+
+test('StrategyProfileSchema, CreateBucketSchema, and XirrRequestSchema validate inputs', () => {
+  assert.equal(
+    StrategyProfileSchema.safeParse({
+      lifeStageMode: LifeStageMode.TIGHT_MARGIN_INTERN,
+      monthlySurvivalBaseline: '18000.00',
+      emergencyTargetMonths: 3,
+    }).success,
+    true,
+  );
+  assert.equal(
+    CreateBucketSchema.safeParse({
+      bucketType: BucketType.NEAR_TERM_GOALS,
+      name: 'Relocation Fund',
+      targetAmount: '50000.00',
+      targetDate: '2027-06-01',
+    }).success,
+    true,
+  );
+  assert.equal(
+    SipProjectionRequestSchema.safeParse({ monthlySip: '5000.00', years: 10 }).success,
+    true,
+  );
+  assert.equal(XirrRequestSchema.safeParse({ cashflows: [{ amount: -100, date: '2026-01-01' }] }).success, false);
 });
