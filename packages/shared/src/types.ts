@@ -114,3 +114,32 @@ export interface TransactionDto {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface CategorySpendDto {
+  categoryId: string | null;
+  categoryName: string;
+  isEssential: boolean;
+  spent: string;
+  monthlyBudgetLimit: string | null;
+  utilizationPct: number | null;
+}
+
+export interface MonthlySummaryDto {
+  month: string;
+  currency: string;
+  totalIncome: string;
+  totalExpense: string;
+  netSavings: string;
+  savingsRatePct: number;
+  categories: CategorySpendDto[];
+}
+
+export interface SafeToSpendDto {
+  currency: string;
+  asOfDate: string;
+  remainingDaysInMonth: number;
+  liquidCheckingBalance: string;
+  emergencyShieldBalance: string;
+  creditLiability: string;
+  dailySafeToSpend: string;
+}

@@ -8,6 +8,7 @@ import {
   CreateCategorySchema,
   CreateTransactionSchema,
   LoginSchema,
+  MonthlySummaryQuerySchema,
   RegisterSchema,
   TransactionFilterSchema,
   TransactionType,
@@ -104,4 +105,10 @@ test('CreateCategorySchema and TransactionFilterSchema validate defaults and lim
     assert.equal(filter.data.limit, 50);
   }
   assert.equal(TransactionFilterSchema.safeParse({ limit: 500 }).success, false);
+});
+
+test('MonthlySummaryQuerySchema validates YYYY-MM format', () => {
+  assert.equal(MonthlySummaryQuerySchema.safeParse({ month: '2026-12' }).success, true);
+  assert.equal(MonthlySummaryQuerySchema.safeParse({ month: '2026-13' }).success, false);
+  assert.equal(MonthlySummaryQuerySchema.safeParse({}).success, true);
 });

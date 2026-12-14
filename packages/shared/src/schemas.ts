@@ -135,8 +135,16 @@ export const TransactionFilterSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
 });
 
+export const MonthlySummaryQuerySchema = z.object({
+  month: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Month must be in YYYY-MM format')
+    .optional(),
+});
+
 export type CreateCategoryDto = z.infer<typeof CreateCategorySchema>;
 export type TransactionFilterDto = z.infer<typeof TransactionFilterSchema>;
+export type MonthlySummaryQueryDto = z.infer<typeof MonthlySummaryQuerySchema>;
 
 export type CreateAccountDto = z.infer<typeof CreateAccountSchema>;
 export type UpdateAccountDto = z.infer<typeof UpdateAccountSchema>;
