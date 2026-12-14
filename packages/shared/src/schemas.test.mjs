@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { TransactionType } from './enums.js';
-import { CreateTransactionSchema } from './schemas.js';
+import { CreateTransactionSchema, TransactionType } from '../dist/index.js';
 
 const ACCOUNT_A = '11111111-1111-4111-8111-111111111111';
 const ACCOUNT_B = '22222222-2222-4222-8222-222222222222';
