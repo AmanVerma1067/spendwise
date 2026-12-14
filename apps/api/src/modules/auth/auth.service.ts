@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -14,6 +15,7 @@ import type {
 import { and, eq, isNull } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service';
 import { refreshSessions, users } from '../../database/schema';
+import { CategoriesService } from '../categories/categories.service';
 import {
   hashPassword,
   parseDurationSeconds,
@@ -34,6 +36,7 @@ export class AuthService {
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly configService: ConfigService,
+    @Optional() private readonly categoriesService?: CategoriesService,
   ) {
     this.accessSecret =
       this.configService.get<string>('JWT_SECRET') ?? 'dev_insecure_access_secret_change_me';
@@ -75,6 +78,10 @@ export class AuthService {
 
     if (!createdUser) {
       throw new Error('Failed to create user record');
+    }
+
+    if (this.categoriesService) {
+      await this.categoriesService.seedDefaultsForUser(createdUser.id);
     }
 
     return this.issueSession(createdUser, userAgent);
