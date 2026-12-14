@@ -87,3 +87,30 @@ export interface AccountSummaryDto {
   activeAccountCount: number;
   missingNomineeCount: number;
 }
+
+export interface CategoryDto {
+  id: string;
+  userId: string;
+  name: string;
+  kind: string;
+  isEssential: boolean;
+  monthlyBudgetLimit: string | null;
+  icon: string | null;
+  createdAt: string;
+}
+
+export interface TransactionDto {
+  id: string;
+  userId: string;
+  accountId: string;
+  counterpartyAccountId: string | null;
+  categoryId: string | null;
+  transactionType: string;
+  amount: string;
+  currency: string;
+  occurredAt: string;
+  merchantRaw: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

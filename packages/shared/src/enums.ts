@@ -67,5 +67,10 @@ export enum InsurancePolicyType {
   TERM_LIFE = 'TERM_LIFE',
 }
 
+export enum CategoryKind {
+  INCOME = 'INCOME',
+  EXPENSE = 'EXPENSE',
+}
+
 export const SUPPORTED_CURRENCY_CODES = ['INR', 'USD', 'EUR', 'GBP', 'SGD', 'AED'] as const;
 export type CurrencyCode = (typeof SUPPORTED_CURRENCY_CODES)[number];

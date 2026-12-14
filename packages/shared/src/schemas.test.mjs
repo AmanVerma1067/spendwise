@@ -3,10 +3,13 @@ import test from 'node:test';
 import {
   AccountType,
   AccountWallTag,
+  CategoryKind,
   CreateAccountSchema,
+  CreateCategorySchema,
   CreateTransactionSchema,
   LoginSchema,
   RegisterSchema,
+  TransactionFilterSchema,
   TransactionType,
   UpdateAccountSchema,
 } from '../dist/index.js';
@@ -84,4 +87,21 @@ test('CreateAccountSchema and UpdateAccountSchema validate collateral and empty 
   assert.equal(valid.success, true);
   assert.equal(UpdateAccountSchema.safeParse({}).success, false);
   assert.equal(UpdateAccountSchema.safeParse({ nomineeAdded: true }).success, true);
+});
+
+test('CreateCategorySchema and TransactionFilterSchema validate defaults and limits', () => {
+  const cat = CreateCategorySchema.safeParse({
+    name: 'Groceries',
+    kind: CategoryKind.EXPENSE,
+    isEssential: true,
+    monthlyBudgetLimit: '8000.00',
+  });
+  assert.equal(cat.success, true);
+
+  const filter = TransactionFilterSchema.safeParse({ limit: '50' });
+  assert.equal(filter.success, true);
+  if (filter.success) {
+    assert.equal(filter.data.limit, 50);
+  }
+  assert.equal(TransactionFilterSchema.safeParse({ limit: 500 }).success, false);
 });

@@ -3,6 +3,7 @@ import {
   AccountType,
   AccountWallTag,
   BucketType,
+  CategoryKind,
   LifeStageMode,
   SUPPORTED_CURRENCY_CODES,
   TransactionType,
@@ -115,6 +116,27 @@ export type RegisterDto = z.infer<typeof RegisterSchema>;
 export type LoginDto = z.infer<typeof LoginSchema>;
 export type RefreshTokenDto = z.infer<typeof RefreshTokenSchema>;
 export type LogoutDto = z.infer<typeof LogoutSchema>;
+
+export const CreateCategorySchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  kind: z.nativeEnum(CategoryKind),
+  isEssential: z.boolean().default(false),
+  monthlyBudgetLimit: PositiveDecimalMoneyStringSchema.optional(),
+  icon: z.string().trim().max(40).optional(),
+});
+
+export const TransactionFilterSchema = z.object({
+  accountId: z.string().uuid().optional(),
+  categoryId: z.string().uuid().optional(),
+  transactionType: z.nativeEnum(TransactionType).optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export type CreateCategoryDto = z.infer<typeof CreateCategorySchema>;
+export type TransactionFilterDto = z.infer<typeof TransactionFilterSchema>;
 
 export type CreateAccountDto = z.infer<typeof CreateAccountSchema>;
 export type UpdateAccountDto = z.infer<typeof UpdateAccountSchema>;
