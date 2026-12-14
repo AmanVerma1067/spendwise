@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { DatabaseModule } from './database/database.module';
 import { AccountsModule } from './modules/accounts/accounts.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { HealthModule } from './modules/health/health.module';
@@ -19,6 +20,7 @@ import { LedgerModule } from './modules/ledger/ledger.module';
     AccountsModule,
     CategoriesModule,
     LedgerModule,
+    AnalyticsModule,
     HealthModule,
   ],
 })
