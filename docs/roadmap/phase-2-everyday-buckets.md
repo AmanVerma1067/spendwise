@@ -6,12 +6,12 @@
 
 ## Milestone 2.1: Adaptive Life-Stage Modes, Survival Baseline & 3-Bucket Engine
 
-- [ ] `[Shared]` `[P0]` Add DTOs/enums for `StrategyProfileDto`, `BucketProgressDto`, `AutoSweepConfig`, and `LifestyleInflationAlertDto`.
-- [ ] `[Backend]` `[P0]` Add `strategy_profiles` and `buckets` Drizzle schemas + migration.
-- [ ] `[Backend]` `[P0]` Implement deterministic `StrategyService` computing Bucket 1 target (`months * survival_baseline`), coverage percentage, Auto-Sweep threshold warning in `TIGHT_MARGIN_INTERN` mode, and `REDIRECT_SURPLUS` trigger at 100% Bucket 1.
-- [ ] `[Backend]` `[P1]` Implement Lifestyle-Inflation Guardrail trigger when new recurring income exceeds rolling 3-month baseline.
-- [ ] `[Backend]` `[P1]` Add Bucket 2 (Near-Term Goals) & Bucket 3 (Direct Index SIP, Step-Up SIP, XIRR, Rule of 72, configurable P/E valuation band gauge) calculation endpoints.
-- [ ] `[Frontend]` `[P0]` Build Strategy Mode onboarding/settings form and `/buckets` interactive 3-Bucket dashboard + Step-Up SIP / Rule of 72 calculator.
+- [x] `[Shared]` `[P0]` Add DTOs/enums for `StrategyProfileDto`, `BucketProgressDto`, `AutoSweepConfig`, and `LifestyleInflationAlertDto`.
+- [x] `[Backend]` `[P0]` Add `strategy_profiles` and `buckets` Drizzle schemas + migration.
+- [x] `[Backend]` `[P0]` Implement deterministic `StrategyService` computing Bucket 1 target (`months * survival_baseline`), coverage percentage, Auto-Sweep threshold warning in `TIGHT_MARGIN_INTERN` mode, and `REDIRECT_SURPLUS` trigger at 100% Bucket 1.
+- [x] `[Backend]` `[P1]` Implement Lifestyle-Inflation Guardrail trigger when new recurring income exceeds rolling 3-month baseline.
+- [x] `[Backend]` `[P1]` Add Bucket 2 (Near-Term Goals) & Bucket 3 (Direct Index SIP, Step-Up SIP, XIRR, Rule of 72, configurable P/E valuation band gauge) calculation endpoints.
+- [x] `[Frontend]` `[P0]` Build Strategy Mode onboarding/settings form and `/buckets` interactive 3-Bucket dashboard + Step-Up SIP / Rule of 72 calculator.
 
 ### Milestone 2.1 Definition of Done & Verification Tests
 - **DoD:** Users in *Tight-Margin / Intern Mode* vs. *Full-Time Wealth-Building Mode* receive distinct, accurate liquidity vs. investment guidance with zero hardcoded numbers.
