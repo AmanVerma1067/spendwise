@@ -8,8 +8,12 @@ import {
   CreateAccountSchema,
   CreateBucketSchema,
   CreateCategorySchema,
+  CreateInsurancePolicySchema,
   CreateRecurringRuleSchema,
+  CreateSalaryRecordSchema,
   CreateTransactionSchema,
+  IndiaTaxEstimateRequestSchema,
+  InsurancePolicyType,
   LifeStageMode,
   LoginSchema,
   MonthlySummaryQuerySchema,
@@ -159,4 +163,30 @@ test('CreateRecurringRuleSchema validates EMI and cadence defaults', () => {
   if (res.success) {
     assert.equal(res.data.cadence, RecurringCadence.MONTHLY);
   }
+});
+
+test('CreateSalaryRecordSchema, IndiaTaxEstimateRequestSchema, and CreateInsurancePolicySchema validate inputs', () => {
+  assert.equal(
+    CreateSalaryRecordSchema.safeParse({
+      payMonth: '2026-12-01',
+      grossPay: '75000.00',
+      netCredited: '65000.00',
+      conditionalBonus: '100000.00',
+    }).success,
+    true,
+  );
+  assert.equal(
+    IndiaTaxEstimateRequestSchema.safeParse({ grossAnnualIncome: '1200000.00' }).success,
+    true,
+  );
+  assert.equal(
+    CreateInsurancePolicySchema.safeParse({
+      policyType: InsurancePolicyType.HEALTH_PERSONAL,
+      insurerName: 'Generic Health Co',
+      sumInsured: '500000.00',
+      roomRentCap: 'No cap',
+      copayPct: 0,
+    }).success,
+    true,
+  );
 });

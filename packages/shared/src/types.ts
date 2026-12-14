@@ -258,3 +258,68 @@ export interface UpcomingObligationsDto {
   totalUpcomingAmount: string;
   items: RecurringRuleDto[];
 }
+
+export interface SalaryRecordDto {
+  id: string;
+  userId: string;
+  payMonth: string;
+  grossPay: string;
+  basicPay: string;
+  allowances: string;
+  epfEmployee: string;
+  epfEmployer: string;
+  professionalTax: string;
+  tdsDeducted: string;
+  conditionalBonus: string;
+  netCredited: string;
+  guaranteedMonthlyTakeHome: string;
+  createdAt: string;
+}
+
+export interface IndiaTaxEstimateResponseDto {
+  taxYear: string;
+  isEstimate: true;
+  disclaimer: string;
+  grossAnnualIncome: string;
+  newRegimeTax: string;
+  oldRegimeTax: string;
+  recommendedRegime: 'NEW' | 'OLD';
+  estimatedSavings: string;
+}
+
+export interface TaxChecklistDto {
+  taxYear: string;
+  preferredRegime: string;
+  form16Verified: boolean;
+  form26asReconciled: boolean;
+  aisVerified: boolean;
+}
+
+export interface InsurancePolicyDto {
+  id: string;
+  userId: string;
+  policyType: string;
+  insurerName: string;
+  sumInsured: string;
+  annualPremium: string;
+  roomRentCap: string | null;
+  copayPct: number | null;
+  waitingPeriodMonths: number | null;
+  renewalDate: string | null;
+  nomineeAdded: boolean;
+}
+
+export interface EpfAccountDto {
+  userId: string;
+  uanNumberMasked: string | null;
+  currentBalance: string;
+  transferReminderNote: string;
+  nomineeAdded: boolean;
+}
+
+export interface HygieneOverviewDto {
+  nomineeMissingCount: number;
+  nomineeItems: Array<{ id: string; label: string; kind: string; nomineeAdded: boolean }>;
+  epf: EpfAccountDto | null;
+  policies: InsurancePolicyDto[];
+}
