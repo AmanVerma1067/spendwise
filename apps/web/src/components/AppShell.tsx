@@ -12,6 +12,7 @@ import {
   LogOut,
   Plus,
   Settings,
+  Wallet,
   X,
 } from 'lucide-react';
 import { TransactionType, type UserProfileDto } from '@spendwise/shared';
@@ -19,11 +20,14 @@ import { apiFetch, getStoredSession, getStoredUser, setStoredSession } from '@/l
 
 const NAV_ITEMS = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
+  { href: '/accounts', label: 'Accounts', icon: Wallet },
   { href: '/transactions', label: 'Ledger', icon: ArrowLeftRight },
   { href: '/buckets', label: 'Buckets', icon: Layers },
   { href: '/planning', label: 'Plan', icon: Landmark },
   { href: '/settings', label: 'Settings', icon: Settings },
 ] as const;
+
+const MOBILE_NAV_ITEMS = NAV_ITEMS.filter((item) => item.href !== '/settings');
 
 export function AppShell({ children }: { children: React.ReactNode }): React.ReactElement {
   const pathname = usePathname();
@@ -183,7 +187,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
         className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-[var(--surface-border)] bg-[var(--surface-card)]/95 backdrop-blur pb-safe"
       >
         <ul className="grid grid-cols-5">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+          {MOBILE_NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href;
             return (
               <li key={href}>
