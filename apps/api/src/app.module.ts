@@ -7,6 +7,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { CreditModule } from './modules/credit/credit.module';
+import { DocumentsModule } from './modules/documents/documents.module';
 import { HealthModule } from './modules/health/health.module';
 import { LedgerModule } from './modules/ledger/ledger.module';
 import { PlanningModule } from './modules/planning/planning.module';
@@ -27,6 +28,7 @@ import { StrategyModule } from './modules/strategy/strategy.module';
     StrategyModule,
     CreditModule,
     PlanningModule,
+    DocumentsModule,
     HealthModule,
   ],
 })
