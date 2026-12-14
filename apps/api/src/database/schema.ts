@@ -74,6 +74,14 @@ export const recurringCadenceEnum = pgEnum('recurring_cadence', [
   'YEARLY',
 ]);
 
+export const taxRegimeEnum = pgEnum('tax_regime', ['NEW', 'OLD']);
+
+export const insurancePolicyTypeEnum = pgEnum('insurance_policy_type', [
+  'HEALTH_EMPLOYER',
+  'HEALTH_PERSONAL',
+  'TERM_LIFE',
+]);
+
 export const users = pgTable('users', {
   id: uuid('id').defaultRandom().primaryKey(),
   email: text('email').notNull().unique(),
@@ -303,3 +311,77 @@ export const recurringRules = pgTable(
     check('recurring_amount_positive_chk', sql`${table.amount} > 0`),
   ],
 );
+
+export const salaryRecords = pgTable(
+  'salary_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    payMonth: date('pay_month').notNull(),
+    grossPay: numeric('gross_pay', { precision: 18, scale: 2 }).notNull(),
+    basicPay: numeric('basic_pay', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    allowances: numeric('allowances', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    epfEmployee: numeric('epf_employee', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    epfEmployer: numeric('epf_employer', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    professionalTax: numeric('professional_tax', { precision: 18, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    tdsDeducted: numeric('tds_deducted', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    conditionalBonus: numeric('conditional_bonus', { precision: 18, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    netCredited: numeric('net_credited', { precision: 18, scale: 2 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('salary_records_user_month_idx').on(table.userId, table.payMonth)],
+);
+
+export const taxProfiles = pgTable('tax_profiles', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  taxYear: text('tax_year').notNull().default('2026-27'),
+  preferredRegime: taxRegimeEnum('preferred_regime').notNull().default('NEW'),
+  checklistJson: jsonb('checklist_json')
+    .$type<{ form16Verified: boolean; form26asReconciled: boolean; aisVerified: boolean }>()
+    .notNull()
+    .default({ form16Verified: false, form26asReconciled: false, aisVerified: false }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const insurancePolicies = pgTable(
+  'insurance_policies',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    policyType: insurancePolicyTypeEnum('policy_type').notNull(),
+    insurerName: text('insurer_name').notNull(),
+    sumInsured: numeric('sum_insured', { precision: 18, scale: 2 }).notNull(),
+    annualPremium: numeric('annual_premium', { precision: 18, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    roomRentCap: text('room_rent_cap'),
+    copayPct: numeric('copay_pct', { precision: 5, scale: 2 }),
+    waitingPeriodMonths: integer('waiting_period_months'),
+    renewalDate: date('renewal_date'),
+    nomineeAdded: boolean('nominee_added').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('insurance_policies_user_idx').on(table.userId)],
+);
+
+export const epfAccounts = pgTable('epf_accounts', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  uanNumberMasked: text('uan_number_masked'),
+  currentBalance: numeric('current_balance', { precision: 18, scale: 2 })
+    .notNull()
+    .default('0.00'),
+  nomineeAdded: boolean('nominee_added').notNull().default(false),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
