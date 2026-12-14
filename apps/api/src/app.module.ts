@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { DatabaseModule } from './database/database.module';
+import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 
 @Module({
@@ -11,6 +12,7 @@ import { HealthModule } from './modules/health/health.module';
       envFilePath: ['../../.env', '.env'],
     }),
     DatabaseModule,
+    AuthModule,
     HealthModule,
   ],
 })
