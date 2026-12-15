@@ -4,8 +4,12 @@ import {
   AccountWallTag,
   BucketType,
   CategoryKind,
+  DocumentCategory,
+  InsurancePolicyType,
   LifeStageMode,
+  RecurringCadence,
   SUPPORTED_CURRENCY_CODES,
+  TaxRegime,
   TransactionType,
 } from './enums.js';
 
@@ -85,6 +89,114 @@ export const StrategyProfileSchema = z.object({
   emiCeilingPct: z.number().min(5).max(60).default(30),
   creditUtilizationAlertPct: z.number().min(5).max(90).default(30),
   autoSweepMinThreshold: DecimalMoneyStringSchema.optional(),
+  peLowBand: z.number().positive().max(100).optional(),
+  peHighBand: z.number().positive().max(100).optional(),
+});
+
+export const CreateBucketSchema = z.object({
+  bucketType: z.nativeEnum(BucketType),
+  name: z.string().trim().min(1).max(120),
+  targetAmount: PositiveDecimalMoneyStringSchema,
+  targetDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Target date must be YYYY-MM-DD')
+    .optional(),
+});
+
+export const SipProjectionRequestSchema = z.object({
+  monthlySip: PositiveDecimalMoneyStringSchema,
+  annualStepUpPct: z.number().min(0).max(50).default(10),
+  annualReturnPct: z.number().min(1).max(30).default(12),
+  years: z.number().int().min(1).max(50).default(10),
+});
+
+export const XirrRequestSchema = z.object({
+  cashflows: z
+    .array(
+      z.object({
+        amount: z.number().refine((v) => v !== 0, 'Cashflow amount cannot be zero'),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+      }),
+    )
+    .min(2),
+});
+
+export const CreateRecurringRuleSchema = z.object({
+  accountId: z.string().uuid(),
+  counterpartyAccountId: z.string().uuid().optional(),
+  categoryId: z.string().uuid().optional(),
+  title: z.string().trim().min(1).max(120),
+  transactionType: z.nativeEnum(TransactionType),
+  amount: PositiveDecimalMoneyStringSchema,
+  currency: z.enum(SUPPORTED_CURRENCY_CODES).default('INR'),
+  cadence: z.nativeEnum(RecurringCadence).default(RecurringCadence.MONTHLY),
+  nextDueAt: z.string().datetime(),
+  isEmi: z.boolean().default(false),
+});
+
+export const CreateSalaryRecordSchema = z.object({
+  payMonth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pay month must be YYYY-MM-DD'),
+  grossPay: PositiveDecimalMoneyStringSchema,
+  basicPay: DecimalMoneyStringSchema.default('0.00'),
+  allowances: DecimalMoneyStringSchema.default('0.00'),
+  epfEmployee: DecimalMoneyStringSchema.default('0.00'),
+  epfEmployer: DecimalMoneyStringSchema.default('0.00'),
+  professionalTax: DecimalMoneyStringSchema.default('0.00'),
+  tdsDeducted: DecimalMoneyStringSchema.default('0.00'),
+  conditionalBonus: DecimalMoneyStringSchema.default('0.00'),
+  netCredited: PositiveDecimalMoneyStringSchema,
+});
+
+export const IndiaTaxEstimateRequestSchema = z.object({
+  grossAnnualIncome: PositiveDecimalMoneyStringSchema,
+  oldRegimeDeductions: DecimalMoneyStringSchema.default('0.00'),
+});
+
+export const UpdateTaxChecklistSchema = z.object({
+  taxYear: z.string().default('2026-27'),
+  preferredRegime: z.nativeEnum(TaxRegime).default(TaxRegime.NEW),
+  form16Verified: z.boolean().default(false),
+  form26asReconciled: z.boolean().default(false),
+  aisVerified: z.boolean().default(false),
+});
+
+export const CreateInsurancePolicySchema = z.object({
+  policyType: z.nativeEnum(InsurancePolicyType),
+  insurerName: z.string().trim().min(1).max(120),
+  sumInsured: PositiveDecimalMoneyStringSchema,
+  annualPremium: DecimalMoneyStringSchema.default('0.00'),
+  roomRentCap: z.string().trim().max(80).optional(),
+  copayPct: z.number().min(0).max(100).optional(),
+  waitingPeriodMonths: z.number().int().min(0).max(60).optional(),
+  renewalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  nomineeAdded: z.boolean().default(false),
+});
+
+export const UpsertEpfAccountSchema = z.object({
+  uanNumberMasked: z.string().trim().max(32).optional(),
+  currentBalance: DecimalMoneyStringSchema.default('0.00'),
+  nomineeAdded: z.boolean().default(false),
+});
+
+export const CreatePresignedUploadSchema = z.object({
+  category: z.nativeEnum(DocumentCategory),
+  filename: z.string().trim().min(1).max(160),
+  mimeType: z
+    .enum([
+      'application/pdf',
+      'text/csv',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'image/png',
+      'image/jpeg',
+    ])
+    .default('application/pdf'),
+  sizeBytes: z.number().int().min(1).max(20 * 1024 * 1024),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+});
+
+export const CsvImportRequestSchema = z.object({
+  accountId: z.string().uuid(),
+  csvContent: z.string().min(1).max(2 * 1024 * 1024),
 });
 
 export const RegisterSchema = z.object({
@@ -150,3 +262,14 @@ export type CreateAccountDto = z.infer<typeof CreateAccountSchema>;
 export type UpdateAccountDto = z.infer<typeof UpdateAccountSchema>;
 export type CreateTransactionDto = z.infer<typeof CreateTransactionSchema>;
 export type StrategyProfileDto = z.infer<typeof StrategyProfileSchema>;
+export type CreateBucketDto = z.infer<typeof CreateBucketSchema>;
+export type SipProjectionRequestDto = z.infer<typeof SipProjectionRequestSchema>;
+export type XirrRequestDto = z.infer<typeof XirrRequestSchema>;
+export type CreateRecurringRuleDto = z.infer<typeof CreateRecurringRuleSchema>;
+export type CreateSalaryRecordDto = z.infer<typeof CreateSalaryRecordSchema>;
+export type IndiaTaxEstimateRequestDto = z.infer<typeof IndiaTaxEstimateRequestSchema>;
+export type UpdateTaxChecklistDto = z.infer<typeof UpdateTaxChecklistSchema>;
+export type CreateInsurancePolicyDto = z.infer<typeof CreateInsurancePolicySchema>;
+export type UpsertEpfAccountDto = z.infer<typeof UpsertEpfAccountSchema>;
+export type CreatePresignedUploadDto = z.infer<typeof CreatePresignedUploadSchema>;
+export type CsvImportRequestDto = z.infer<typeof CsvImportRequestSchema>;

@@ -143,3 +143,239 @@ export interface SafeToSpendDto {
   creditLiability: string;
   dailySafeToSpend: string;
 }
+
+export interface AutoSweepConfig {
+  minThreshold: string | null;
+  warning: string | null;
+}
+
+export interface LifestyleInflationAlertDto {
+  triggered: boolean;
+  latestMonthlyIncome: string;
+  trailingAvgIncome: string;
+  increasePct: number;
+  message: string | null;
+}
+
+export interface BucketDto {
+  id: string;
+  userId: string;
+  bucketType: string;
+  name: string;
+  targetAmount: string;
+  targetDate: string | null;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BucketProgressDto {
+  bucket1Target: string;
+  bucket1Current: string;
+  bucket1CoveragePct: number;
+  bucket1Status: 'BUILDING' | 'FULL';
+  redirectSurplusTriggered: boolean;
+  recommendedAction: string;
+  autoSweep: AutoSweepConfig;
+  bucket2Total: string;
+  bucket3Total: string;
+  buckets: BucketDto[];
+}
+
+export interface ValuationGaugeDto {
+  currentPe: number | null;
+  lowBand: number | null;
+  highBand: number | null;
+  signal: 'UNCONFIGURED' | 'UNDERVALUED_LUMPSUM' | 'FAIR_STP' | 'EXPENSIVE_CAUTIOUS_STP';
+}
+
+export interface StrategyOverviewDto {
+  profileConfigured: boolean;
+  lifeStageMode: string;
+  currency: string;
+  monthlySurvivalBaseline: string;
+  emergencyTargetMonths: number;
+  emiCeilingPct: number;
+  creditUtilizationAlertPct: number;
+  bucketProgress: BucketProgressDto;
+  lifestyleInflationAlert: LifestyleInflationAlertDto;
+  valuationGauge: ValuationGaugeDto;
+}
+
+export interface SipProjectionDto {
+  totalInvested: string;
+  projectedValue: string;
+  estimatedGain: string;
+  ruleOf72Years: number;
+}
+
+export interface XirrResponseDto {
+  annualizedReturnPct: number;
+}
+
+export interface CreditCardHealthDto {
+  accountId: string;
+  name: string;
+  accountType: string;
+  currency: string;
+  currentLiability: string;
+  creditLimit: string | null;
+  utilizationPct: number | null;
+  utilizationAlert: boolean;
+  minimumDueWarning: string | null;
+}
+
+export interface CreditHealthDto {
+  currency: string;
+  utilizationThresholdPct: number;
+  emiCeilingPct: number;
+  monthlyGuaranteedIncome: string;
+  monthlyEmiTotal: string;
+  emiRatioPct: number;
+  emiCeilingAlert: boolean;
+  cards: CreditCardHealthDto[];
+}
+
+export interface RecurringRuleDto {
+  id: string;
+  userId: string;
+  accountId: string;
+  counterpartyAccountId: string | null;
+  categoryId: string | null;
+  title: string;
+  transactionType: string;
+  amount: string;
+  currency: string;
+  cadence: string;
+  nextDueAt: string;
+  isEmi: boolean;
+  isActive: boolean;
+  lastRunAt: string | null;
+}
+
+export interface UpcomingObligationsDto {
+  currency: string;
+  totalUpcomingAmount: string;
+  items: RecurringRuleDto[];
+}
+
+export interface SalaryRecordDto {
+  id: string;
+  userId: string;
+  payMonth: string;
+  grossPay: string;
+  basicPay: string;
+  allowances: string;
+  epfEmployee: string;
+  epfEmployer: string;
+  professionalTax: string;
+  tdsDeducted: string;
+  conditionalBonus: string;
+  netCredited: string;
+  guaranteedMonthlyTakeHome: string;
+  createdAt: string;
+}
+
+export interface IndiaTaxEstimateResponseDto {
+  taxYear: string;
+  isEstimate: true;
+  disclaimer: string;
+  grossAnnualIncome: string;
+  newRegimeTax: string;
+  oldRegimeTax: string;
+  recommendedRegime: 'NEW' | 'OLD';
+  estimatedSavings: string;
+}
+
+export interface TaxChecklistDto {
+  taxYear: string;
+  preferredRegime: string;
+  form16Verified: boolean;
+  form26asReconciled: boolean;
+  aisVerified: boolean;
+}
+
+export interface InsurancePolicyDto {
+  id: string;
+  userId: string;
+  policyType: string;
+  insurerName: string;
+  sumInsured: string;
+  annualPremium: string;
+  roomRentCap: string | null;
+  copayPct: number | null;
+  waitingPeriodMonths: number | null;
+  renewalDate: string | null;
+  nomineeAdded: boolean;
+}
+
+export interface EpfAccountDto {
+  userId: string;
+  uanNumberMasked: string | null;
+  currentBalance: string;
+  transferReminderNote: string;
+  nomineeAdded: boolean;
+}
+
+export interface HygieneOverviewDto {
+  nomineeMissingCount: number;
+  nomineeItems: Array<{ id: string; label: string; kind: string; nomineeAdded: boolean }>;
+  epf: EpfAccountDto | null;
+  policies: InsurancePolicyDto[];
+}
+
+export interface DocumentDto {
+  id: string;
+  userId: string;
+  category: string;
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  s3Key: string;
+  createdAt: string;
+}
+
+export interface PresignedUploadResponseDto {
+  document: DocumentDto;
+  uploadUrl: string;
+  expiresInSeconds: number;
+}
+
+export interface PresignedDownloadResponseDto {
+  document: DocumentDto;
+  downloadUrl: string;
+  expiresInSeconds: number;
+}
+
+export interface CsvImportPreviewRowDto {
+  rowNumber: number;
+  occurredAt: string;
+  description: string;
+  referenceNo: string;
+  transactionType: string;
+  amount: string;
+  currency: string;
+  externalRefHash: string;
+  isDuplicate: boolean;
+}
+
+export interface CsvImportRejectedRowDto {
+  rowNumber: number;
+  rawRow: string;
+  errorCode: string;
+  errorMessage: string;
+}
+
+export interface CsvImportPreviewDto {
+  accountId: string;
+  totalRows: number;
+  validRows: CsvImportPreviewRowDto[];
+  rejectedRows: CsvImportRejectedRowDto[];
+  duplicateCount: number;
+}
+
+export interface CsvImportCommitResultDto {
+  importedCount: number;
+  skippedDuplicateCount: number;
+  rejectedCount: number;
+}

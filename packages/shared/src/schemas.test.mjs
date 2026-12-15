@@ -3,16 +3,31 @@ import test from 'node:test';
 import {
   AccountType,
   AccountWallTag,
+  BucketType,
   CategoryKind,
   CreateAccountSchema,
+  CreateBucketSchema,
   CreateCategorySchema,
+  CreateInsurancePolicySchema,
+  CreatePresignedUploadSchema,
+  CreateRecurringRuleSchema,
+  CreateSalaryRecordSchema,
   CreateTransactionSchema,
+  CsvImportRequestSchema,
+  DocumentCategory,
+  IndiaTaxEstimateRequestSchema,
+  InsurancePolicyType,
+  LifeStageMode,
   LoginSchema,
   MonthlySummaryQuerySchema,
+  RecurringCadence,
   RegisterSchema,
+  SipProjectionRequestSchema,
+  StrategyProfileSchema,
   TransactionFilterSchema,
   TransactionType,
   UpdateAccountSchema,
+  XirrRequestSchema,
 } from '../dist/index.js';
 
 const ACCOUNT_A = '11111111-1111-4111-8111-111111111111';
@@ -111,4 +126,89 @@ test('MonthlySummaryQuerySchema validates YYYY-MM format', () => {
   assert.equal(MonthlySummaryQuerySchema.safeParse({ month: '2026-12' }).success, true);
   assert.equal(MonthlySummaryQuerySchema.safeParse({ month: '2026-13' }).success, false);
   assert.equal(MonthlySummaryQuerySchema.safeParse({}).success, true);
+});
+
+test('StrategyProfileSchema, CreateBucketSchema, and XirrRequestSchema validate inputs', () => {
+  assert.equal(
+    StrategyProfileSchema.safeParse({
+      lifeStageMode: LifeStageMode.TIGHT_MARGIN_INTERN,
+      monthlySurvivalBaseline: '18000.00',
+      emergencyTargetMonths: 3,
+    }).success,
+    true,
+  );
+  assert.equal(
+    CreateBucketSchema.safeParse({
+      bucketType: BucketType.NEAR_TERM_GOALS,
+      name: 'Relocation Fund',
+      targetAmount: '50000.00',
+      targetDate: '2027-06-01',
+    }).success,
+    true,
+  );
+  assert.equal(
+    SipProjectionRequestSchema.safeParse({ monthlySip: '5000.00', years: 10 }).success,
+    true,
+  );
+  assert.equal(XirrRequestSchema.safeParse({ cashflows: [{ amount: -100, date: '2026-01-01' }] }).success, false);
+});
+
+test('CreateRecurringRuleSchema validates EMI and cadence defaults', () => {
+  const res = CreateRecurringRuleSchema.safeParse({
+    accountId: ACCOUNT_A,
+    title: 'Education Loan EMI',
+    transactionType: TransactionType.EXPENSE,
+    amount: '4500.00',
+    nextDueAt: '2026-12-25T09:00:00.000Z',
+    isEmi: true,
+  });
+  assert.equal(res.success, true);
+  if (res.success) {
+    assert.equal(res.data.cadence, RecurringCadence.MONTHLY);
+  }
+});
+
+test('CreateSalaryRecordSchema, IndiaTaxEstimateRequestSchema, and CreateInsurancePolicySchema validate inputs', () => {
+  assert.equal(
+    CreateSalaryRecordSchema.safeParse({
+      payMonth: '2026-12-01',
+      grossPay: '75000.00',
+      netCredited: '65000.00',
+      conditionalBonus: '100000.00',
+    }).success,
+    true,
+  );
+  assert.equal(
+    IndiaTaxEstimateRequestSchema.safeParse({ grossAnnualIncome: '1200000.00' }).success,
+    true,
+  );
+  assert.equal(
+    CreateInsurancePolicySchema.safeParse({
+      policyType: InsurancePolicyType.HEALTH_PERSONAL,
+      insurerName: 'Generic Health Co',
+      sumInsured: '500000.00',
+      roomRentCap: 'No cap',
+      copayPct: 0,
+    }).success,
+    true,
+  );
+});
+
+test('CreatePresignedUploadSchema and CsvImportRequestSchema validate vault and CSV payloads', () => {
+  assert.equal(
+    CreatePresignedUploadSchema.safeParse({
+      category: DocumentCategory.PAYSLIP,
+      filename: 'nov_payslip.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 102400,
+    }).success,
+    true,
+  );
+  assert.equal(
+    CsvImportRequestSchema.safeParse({
+      accountId: ACCOUNT_A,
+      csvContent: 'txn_date,description\n2026-11-01,Test',
+    }).success,
+    true,
+  );
 });

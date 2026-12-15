@@ -6,12 +6,12 @@
 
 ## Milestone 2.1: Adaptive Life-Stage Modes, Survival Baseline & 3-Bucket Engine
 
-- [ ] `[Shared]` `[P0]` Add DTOs/enums for `StrategyProfileDto`, `BucketProgressDto`, `AutoSweepConfig`, and `LifestyleInflationAlertDto`.
-- [ ] `[Backend]` `[P0]` Add `strategy_profiles` and `buckets` Drizzle schemas + migration.
-- [ ] `[Backend]` `[P0]` Implement deterministic `StrategyService` computing Bucket 1 target (`months * survival_baseline`), coverage percentage, Auto-Sweep threshold warning in `TIGHT_MARGIN_INTERN` mode, and `REDIRECT_SURPLUS` trigger at 100% Bucket 1.
-- [ ] `[Backend]` `[P1]` Implement Lifestyle-Inflation Guardrail trigger when new recurring income exceeds rolling 3-month baseline.
-- [ ] `[Backend]` `[P1]` Add Bucket 2 (Near-Term Goals) & Bucket 3 (Direct Index SIP, Step-Up SIP, XIRR, Rule of 72, configurable P/E valuation band gauge) calculation endpoints.
-- [ ] `[Frontend]` `[P0]` Build Strategy Mode onboarding/settings form and `/buckets` interactive 3-Bucket dashboard + Step-Up SIP / Rule of 72 calculator.
+- [x] `[Shared]` `[P0]` Add DTOs/enums for `StrategyProfileDto`, `BucketProgressDto`, `AutoSweepConfig`, and `LifestyleInflationAlertDto`.
+- [x] `[Backend]` `[P0]` Add `strategy_profiles` and `buckets` Drizzle schemas + migration.
+- [x] `[Backend]` `[P0]` Implement deterministic `StrategyService` computing Bucket 1 target (`months * survival_baseline`), coverage percentage, Auto-Sweep threshold warning in `TIGHT_MARGIN_INTERN` mode, and `REDIRECT_SURPLUS` trigger at 100% Bucket 1.
+- [x] `[Backend]` `[P1]` Implement Lifestyle-Inflation Guardrail trigger when new recurring income exceeds rolling 3-month baseline.
+- [x] `[Backend]` `[P1]` Add Bucket 2 (Near-Term Goals) & Bucket 3 (Direct Index SIP, Step-Up SIP, XIRR, Rule of 72, configurable P/E valuation band gauge) calculation endpoints.
+- [x] `[Frontend]` `[P0]` Build Strategy Mode onboarding/settings form and `/buckets` interactive 3-Bucket dashboard + Step-Up SIP / Rule of 72 calculator.
 
 ### Milestone 2.1 Definition of Done & Verification Tests
 - **DoD:** Users in *Tight-Margin / Intern Mode* vs. *Full-Time Wealth-Building Mode* receive distinct, accurate liquidity vs. investment guidance with zero hardcoded numbers.
@@ -23,10 +23,10 @@
 
 ## Milestone 2.2: Credit Hygiene, EMI Ceiling & Recurring Obligations
 
-- [ ] `[Shared]` `[P0]` Define `CreditHealthDto`, `RecurringRuleDto`, and `UpcomingObligationsDto`.
-- [ ] `[Backend]` `[P0]` Add `recurring_rules` Drizzle schema + idempotent processor runnable via BullMQ `recurring-transactions` worker or secured `CRON_SECRET` HTTP endpoint (for \$0 serverless deployments).
-- [ ] `[Backend]` `[P0]` Implement `GET /api/v1/credit/health` computing per-card utilization (`<30%` warning), Total Due vs. Minimum Due warning, and total EMIs vs. configurable EMI ceiling (`<30%` take-home).
-- [ ] `[Frontend]` `[P0]` Build Upcoming Obligations panel on Overview + Credit Card & EMI Health cards on `/planning`.
+- [x] `[Shared]` `[P0]` Define `CreditHealthDto`, `RecurringRuleDto`, and `UpcomingObligationsDto`.
+- [x] `[Backend]` `[P0]` Add `recurring_rules` Drizzle schema + idempotent processor runnable via BullMQ `recurring-transactions` worker or secured `CRON_SECRET` HTTP endpoint (for \$0 serverless deployments).
+- [x] `[Backend]` `[P0]` Implement `GET /api/v1/credit/health` computing per-card utilization (`<30%` warning), Total Due vs. Minimum Due warning, and total EMIs vs. configurable EMI ceiling (`<30%` take-home).
+- [x] `[Frontend]` `[P0]` Build Upcoming Obligations panel on Overview + Credit Card & EMI Health cards on `/planning`.
 
 ### Milestone 2.2 Definition of Done & Verification Tests
 - **DoD:** Recurring bills materialize idempotently once per due cycle; high utilization (`>=30%`) and high EMI ratios surface deterministic alerts.
@@ -38,12 +38,12 @@
 
 ## Milestone 2.3: Salary, Conditional Bonuses, India Tax 2026–27 & Hygiene Trackers
 
-- [ ] `[Shared]` `[P0]` Define `SalaryRecordDto`, `IndiaTaxEstimateRequest/Response`, `InsurancePolicyDto`, and `EpfAccountDto`.
-- [ ] `[Backend]` `[P0]` Add `salary_records`, `tax_profiles`, `insurance_policies`, and `epf_accounts` Drizzle tables + migration.
-- [ ] `[Backend]` `[P0]` Implement versioned `IndiaTax2026_27Service` (New vs. Old Regime estimator clearly marked `isEstimate: true`, Form 16 / 26AS / AIS checklist, STCG/LTCG holding clock).
-- [ ] `[Backend]` `[P1]` Implement Salary CRUD enforcing conditional bonus separation from guaranteed monthly budget baselines.
-- [ ] `[Backend]` `[P1]` Implement Nominee Checklist aggregator across all accounts/investments + EPF lifelong UAN tracker + Personal vs. Employer Health Insurance metadata tracker.
-- [ ] `[Frontend]` `[P0]` Build `/planning` tabs: Salary & Payslips, India Tax 2026–27 Estimator & Checklist, Insurance & EPF Hygiene, and Nominee Checklist.
+- [x] `[Shared]` `[P0]` Define `SalaryRecordDto`, `IndiaTaxEstimateRequest/Response`, `InsurancePolicyDto`, and `EpfAccountDto`.
+- [x] `[Backend]` `[P0]` Add `salary_records`, `tax_profiles`, `insurance_policies`, and `epf_accounts` Drizzle tables + migration.
+- [x] `[Backend]` `[P0]` Implement versioned `IndiaTax2026_27Service` (New vs. Old Regime estimator clearly marked `isEstimate: true`, Form 16 / 26AS / AIS checklist, STCG/LTCG holding clock).
+- [x] `[Backend]` `[P1]` Implement Salary CRUD enforcing conditional bonus separation from guaranteed monthly budget baselines.
+- [x] `[Backend]` `[P1]` Implement Nominee Checklist aggregator across all accounts/investments + EPF lifelong UAN tracker + Personal vs. Employer Health Insurance metadata tracker.
+- [x] `[Frontend]` `[P0]` Build `/planning` tabs: Salary & Payslips, India Tax 2026–27 Estimator & Checklist, Insurance & EPF Hygiene, and Nominee Checklist.
 
 ### Milestone 2.3 Definition of Done & Verification Tests
 - **DoD:** Tax estimator runs deterministically for arbitrary incomes; conditional bonuses never inflate guaranteed Safe-to-Spend or EMI affordability.
@@ -55,10 +55,10 @@
 
 ## Milestone 2.4: Private Document Vault & Statement CSV Import v1
 
-- [ ] `[Shared]` `[P0]` Define `CreatePresignedUploadSchema`, `DocumentDto`, and `CsvImportPreviewDto`.
-- [ ] `[Backend]` `[P0]` Add `documents` Drizzle table and S3-compatible presigned URL service (`<= 5 min` expiry, strict `user_id` prefix) supporting MinIO locally and Cloudflare R2 / Supabase Storage in production.
-- [ ] `[Backend]` `[P0]` Implement CSV Import v1 endpoint parsing `data/samples/sample_bank_statement.csv` with preview, duplicate detection, and manual confirm commit.
-- [ ] `[Frontend]` `[P0]` Build Document Vault upload/preview drawer and CSV Import v1 mapping/confirmation flow.
+- [x] `[Shared]` `[P0]` Define `CreatePresignedUploadSchema`, `DocumentDto`, and `CsvImportPreviewDto`.
+- [x] `[Backend]` `[P0]` Add `documents` Drizzle table and S3-compatible presigned URL service (`<= 5 min` expiry, strict `user_id` prefix) supporting MinIO locally and Cloudflare R2 / Supabase Storage in production.
+- [x] `[Backend]` `[P0]` Implement CSV Import v1 endpoint parsing `data/samples/sample_bank_statement.csv` with preview, duplicate detection, and manual confirm commit.
+- [x] `[Frontend]` `[P0]` Build Document Vault upload/preview drawer and CSV Import v1 mapping/confirmation flow.
 
 ### Milestone 2.4 Definition of Done & Verification Tests
 - **DoD:** Payslips, policies, and statements store privately in MinIO/S3; CSV Import v1 imports valid sample rows without duplicating previously imported transactions.

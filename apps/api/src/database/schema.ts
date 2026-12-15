@@ -1,9 +1,11 @@
 import { desc, sql } from 'drizzle-orm';
 import {
   AnyPgColumn,
+  bigint,
   boolean,
   char,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -57,6 +59,36 @@ export const transactionTypeEnum = pgEnum('transaction_type', [
   'INVESTMENT_CONTRIBUTION',
   'INVESTMENT_REDEMPTION',
   'ADJUSTMENT',
+]);
+
+export const lifeStageModeEnum = pgEnum('life_stage_mode', [
+  'TIGHT_MARGIN_INTERN',
+  'STABILIZING_EARLY_CAREER',
+  'FULL_TIME_WEALTH_BUILDING',
+]);
+
+export const bucketStatusEnum = pgEnum('bucket_status', ['BUILDING', 'FULL', 'PAUSED']);
+
+export const recurringCadenceEnum = pgEnum('recurring_cadence', [
+  'MONTHLY',
+  'QUARTERLY',
+  'YEARLY',
+]);
+
+export const taxRegimeEnum = pgEnum('tax_regime', ['NEW', 'OLD']);
+
+export const insurancePolicyTypeEnum = pgEnum('insurance_policy_type', [
+  'HEALTH_EMPLOYER',
+  'HEALTH_PERSONAL',
+  'TERM_LIFE',
+]);
+
+export const documentCategoryEnum = pgEnum('document_category', [
+  'PAYSLIP',
+  'STATEMENT',
+  'INSURANCE',
+  'TAX',
+  'RECEIPT',
 ]);
 
 export const users = pgTable('users', {
@@ -209,4 +241,174 @@ export const idempotencyKeys = pgTable(
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   },
   (table) => [uniqueIndex('idempotency_user_key_uidx').on(table.userId, table.idempotencyKey)],
+);
+
+export const strategyProfiles = pgTable('strategy_profiles', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  lifeStageMode: lifeStageModeEnum('life_stage_mode')
+    .notNull()
+    .default('STABILIZING_EARLY_CAREER'),
+  currency: char('currency', { length: 3 }).notNull().default('INR'),
+  monthlySurvivalBaseline: numeric('monthly_survival_baseline', {
+    precision: 18,
+    scale: 2,
+  }).notNull(),
+  emergencyTargetMonths: integer('emergency_target_months').notNull().default(6),
+  emiCeilingPct: numeric('emi_ceiling_pct', { precision: 5, scale: 2 })
+    .notNull()
+    .default('30.00'),
+  creditUtilizationAlertPct: numeric('credit_utilization_alert_pct', {
+    precision: 5,
+    scale: 2,
+  })
+    .notNull()
+    .default('30.00'),
+  autoSweepMinThreshold: numeric('auto_sweep_min_threshold', { precision: 18, scale: 2 }),
+  peLowBand: numeric('pe_low_band', { precision: 6, scale: 2 }),
+  peHighBand: numeric('pe_high_band', { precision: 6, scale: 2 }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const buckets = pgTable(
+  'buckets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    bucketType: bucketTypeEnum('bucket_type').notNull(),
+    name: text('name').notNull(),
+    targetAmount: numeric('target_amount', { precision: 18, scale: 2 }).notNull(),
+    targetDate: date('target_date'),
+    status: bucketStatusEnum('status').notNull().default('BUILDING'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('buckets_user_type_idx').on(table.userId, table.bucketType)],
+);
+
+export const recurringRules = pgTable(
+  'recurring_rules',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    counterpartyAccountId: uuid('counterparty_account_id').references(() => accounts.id, {
+      onDelete: 'set null',
+    }),
+    categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    transactionType: transactionTypeEnum('transaction_type').notNull(),
+    amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+    currency: char('currency', { length: 3 }).notNull().default('INR'),
+    cadence: recurringCadenceEnum('cadence').notNull().default('MONTHLY'),
+    nextDueAt: timestamp('next_due_at', { withTimezone: true }).notNull(),
+    isEmi: boolean('is_emi').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('recurring_rules_user_due_idx').on(table.userId, table.isActive, table.nextDueAt),
+    check('recurring_amount_positive_chk', sql`${table.amount} > 0`),
+  ],
+);
+
+export const salaryRecords = pgTable(
+  'salary_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    payMonth: date('pay_month').notNull(),
+    grossPay: numeric('gross_pay', { precision: 18, scale: 2 }).notNull(),
+    basicPay: numeric('basic_pay', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    allowances: numeric('allowances', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    epfEmployee: numeric('epf_employee', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    epfEmployer: numeric('epf_employer', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    professionalTax: numeric('professional_tax', { precision: 18, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    tdsDeducted: numeric('tds_deducted', { precision: 18, scale: 2 }).notNull().default('0.00'),
+    conditionalBonus: numeric('conditional_bonus', { precision: 18, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    netCredited: numeric('net_credited', { precision: 18, scale: 2 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('salary_records_user_month_idx').on(table.userId, table.payMonth)],
+);
+
+export const taxProfiles = pgTable('tax_profiles', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  taxYear: text('tax_year').notNull().default('2026-27'),
+  preferredRegime: taxRegimeEnum('preferred_regime').notNull().default('NEW'),
+  checklistJson: jsonb('checklist_json')
+    .$type<{ form16Verified: boolean; form26asReconciled: boolean; aisVerified: boolean }>()
+    .notNull()
+    .default({ form16Verified: false, form26asReconciled: false, aisVerified: false }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const insurancePolicies = pgTable(
+  'insurance_policies',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    policyType: insurancePolicyTypeEnum('policy_type').notNull(),
+    insurerName: text('insurer_name').notNull(),
+    sumInsured: numeric('sum_insured', { precision: 18, scale: 2 }).notNull(),
+    annualPremium: numeric('annual_premium', { precision: 18, scale: 2 })
+      .notNull()
+      .default('0.00'),
+    roomRentCap: text('room_rent_cap'),
+    copayPct: numeric('copay_pct', { precision: 5, scale: 2 }),
+    waitingPeriodMonths: integer('waiting_period_months'),
+    renewalDate: date('renewal_date'),
+    nomineeAdded: boolean('nominee_added').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('insurance_policies_user_idx').on(table.userId)],
+);
+
+export const epfAccounts = pgTable('epf_accounts', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  uanNumberMasked: text('uan_number_masked'),
+  currentBalance: numeric('current_balance', { precision: 18, scale: 2 })
+    .notNull()
+    .default('0.00'),
+  nomineeAdded: boolean('nominee_added').notNull().default(false),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const documents = pgTable(
+  'documents',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    category: documentCategoryEnum('category').notNull(),
+    s3Key: text('s3_key').notNull().unique(),
+    originalFilename: text('original_filename').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+    sha256: text('sha256'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('documents_user_idx').on(table.userId)],
 );
