@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  AccountType,
+  AccountWallTag,
+  CategoryKind,
+  CreateAccountSchema,
+  CreateCategorySchema,
+  CreateTransactionSchema,
+  LoginSchema,
+  MonthlySummaryQuerySchema,
+  RegisterSchema,
+  TransactionFilterSchema,
+  TransactionType,
+  UpdateAccountSchema,
+} from '../dist/index.js';
+
+const ACCOUNT_A = '11111111-1111-4111-8111-111111111111';
+const ACCOUNT_B = '22222222-2222-4222-8222-222222222222';
+
+test('CreateTransactionSchema rejects TRANSFER without counterpartyAccountId', () => {
+  const result = CreateTransactionSchema.safeParse({
+    accountId: ACCOUNT_A,
+    transactionType: TransactionType.TRANSFER,
+    amount: '1000.00',
+    occurredAt: '2026-12-01T10:00:00.000Z',
+  });
+  assert.equal(result.success, false);
+});
+
+test('CreateTransactionSchema rejects self-transfer with identical counterpartyAccountId', () => {
+  const result = CreateTransactionSchema.safeParse({
+    accountId: ACCOUNT_A,
+    counterpartyAccountId: ACCOUNT_A,
+    transactionType: TransactionType.CREDIT_CARD_PAYMENT,
+    amount: '2500.50',
+    occurredAt: '2026-12-01T10:00:00.000Z',
+  });
+  assert.equal(result.success, false);
+});
+
+test('CreateTransactionSchema accepts valid CREDIT_CARD_PAYMENT between distinct accounts', () => {
+  const result = CreateTransactionSchema.safeParse({
+    accountId: ACCOUNT_A,
+    counterpartyAccountId: ACCOUNT_B,
+    transactionType: TransactionType.CREDIT_CARD_PAYMENT,
+    amount: '2500.50',
+    occurredAt: '2026-12-01T10:00:00.000Z',
+  });
+  assert.equal(result.success, true);
+});
+
+test('RegisterSchema rejects weak password without numbers', () => {
+  const result = RegisterSchema.safeParse({
+    email: 'USER@Example.com',
+    displayName: 'Alex',
+    password: 'passwordonly',
+  });
+  assert.equal(result.success, false);
+});
+
+test('RegisterSchema normalizes email and accepts strong password', () => {
+  const result = RegisterSchema.safeParse({
+    email: '  USER@Example.com ',
+    displayName: 'Alex',
+    password: 'StrongPass123',
+  });
+  assert.equal(result.success, true);
+  if (result.success) {
+    assert.equal(result.data.email, 'user@example.com');
+    assert.equal(result.data.defaultCurrency, 'INR');
+  }
+});
+
+test('LoginSchema requires valid email and non-empty password', () => {
+  assert.equal(LoginSchema.safeParse({ email: 'bad', password: '123' }).success, false);
+  assert.equal(LoginSchema.safeParse({ email: 'a@b.com', password: '' }).success, false);
+  assert.equal(LoginSchema.safeParse({ email: 'a@b.com', password: 'secret' }).success, true);
+});
+
+test('CreateAccountSchema and UpdateAccountSchema validate collateral and empty updates', () => {
+  const valid = CreateAccountSchema.safeParse({
+    name: 'Secured Card',
+    accountType: AccountType.CREDIT_CARD_FD_BACKED,
+    wallTag: AccountWallTag.CREDIT_LIABILITY,
+    creditLimit: '25000.00',
+  });
+  assert.equal(valid.success, true);
+  assert.equal(UpdateAccountSchema.safeParse({}).success, false);
+  assert.equal(UpdateAccountSchema.safeParse({ nomineeAdded: true }).success, true);
+});
+
+test('CreateCategorySchema and TransactionFilterSchema validate defaults and limits', () => {
+  const cat = CreateCategorySchema.safeParse({
+    name: 'Groceries',
+    kind: CategoryKind.EXPENSE,
+    isEssential: true,
+    monthlyBudgetLimit: '8000.00',
+  });
+  assert.equal(cat.success, true);
+
+  const filter = TransactionFilterSchema.safeParse({ limit: '50' });
+  assert.equal(filter.success, true);
+  if (filter.success) {
+    assert.equal(filter.data.limit, 50);
+  }
+  assert.equal(TransactionFilterSchema.safeParse({ limit: 500 }).success, false);
+});
+
+test('MonthlySummaryQuerySchema validates YYYY-MM format', () => {
+  assert.equal(MonthlySummaryQuerySchema.safeParse({ month: '2026-12' }).success, true);
+  assert.equal(MonthlySummaryQuerySchema.safeParse({ month: '2026-13' }).success, false);
+  assert.equal(MonthlySummaryQuerySchema.safeParse({}).success, true);
+});

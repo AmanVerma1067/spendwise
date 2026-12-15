@@ -1,30 +1,67 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeftRight,
   Landmark,
   LayoutDashboard,
   Layers,
+  LogIn,
+  LogOut,
   Plus,
   Settings,
-  X,
+  Wallet,
 } from 'lucide-react';
-import { TransactionType } from '@spendwise/shared';
+import { type UserProfileDto } from '@spendwise/shared';
+import { QuickAddModal } from '@/components/QuickAddModal';
+import { apiFetch, getStoredSession, getStoredUser, setStoredSession } from '@/lib/api-client';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
+  { href: '/accounts', label: 'Accounts', icon: Wallet },
   { href: '/transactions', label: 'Ledger', icon: ArrowLeftRight },
   { href: '/buckets', label: 'Buckets', icon: Layers },
   { href: '/planning', label: 'Plan', icon: Landmark },
   { href: '/settings', label: 'Settings', icon: Settings },
 ] as const;
 
+const MOBILE_NAV_ITEMS = NAV_ITEMS.filter((item) => item.href !== '/settings');
+
 export function AppShell({ children }: { children: React.ReactNode }): React.ReactElement {
   const pathname = usePathname();
+  const router = useRouter();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [user, setUser] = useState<UserProfileDto | null>(null);
+
+  useEffect(() => {
+    const sync = (): void => setUser(getStoredUser());
+    sync();
+    window.addEventListener('spendwise-auth-changed', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('spendwise-auth-changed', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  async function handleLogout(): Promise<void> {
+    const session = getStoredSession();
+    try {
+      if (session?.tokens.accessToken) {
+        await apiFetch('/auth/logout', {
+          method: 'POST',
+          body: JSON.stringify({ refreshToken: session.tokens.refreshToken }),
+        });
+      }
+    } catch {
+      // Clear local session regardless of network errors
+    } finally {
+      setStoredSession(null);
+      router.push('/login');
+    }
+  }
 
   return (
     <div className="min-h-dvh flex flex-col md:flex-row">
@@ -71,6 +108,33 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
           <Plus className="h-4 w-4" aria-hidden="true" />
           <span>Quick Add</span>
         </button>
+
+        <div className="mt-4 border-t border-[var(--surface-border)] pt-4">
+          {user ? (
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{user.displayName}</p>
+                <p className="truncate text-xs text-[var(--text-muted)]">{user.email}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Sign out"
+                onClick={() => void handleLogout()}
+                className="rounded-lg p-2 text-[var(--text-muted)] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <Link
+              href="/login"
+              className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-[var(--text-muted)] hover:bg-slate-100 dark:hover:bg-slate-800/60"
+            >
+              <LogIn className="h-4 w-4" aria-hidden="true" />
+              <span>Sign in</span>
+            </Link>
+          )}
+        </div>
       </aside>
 
       {/* Main Content Area */}
@@ -83,9 +147,23 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
             </div>
             <span className="font-semibold tracking-tight">SpendWise</span>
           </div>
-          <span className="rounded-full bg-teal-700/10 px-2.5 py-1 text-xs font-medium text-teal-700 dark:text-teal-400">
-            Foundation Shell
-          </span>
+          {user ? (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--surface-border)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] cursor-pointer"
+            >
+              <span>{user.displayName}</span>
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : (
+            <Link
+              href="/login"
+              className="rounded-full bg-teal-700/10 px-2.5 py-1 text-xs font-medium text-teal-700 dark:text-teal-400"
+            >
+              Sign in
+            </Link>
+          )}
         </header>
 
         <main className="flex-1 px-4 py-5 md:px-8 md:py-8 pb-28 md:pb-10 max-w-6xl w-full mx-auto">
@@ -109,7 +187,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
         className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-[var(--surface-border)] bg-[var(--surface-card)]/95 backdrop-blur pb-safe"
       >
         <ul className="grid grid-cols-5">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+          {MOBILE_NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href;
             return (
               <li key={href}>
@@ -130,50 +208,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
         </ul>
       </nav>
 
-      {/* Quick-Add Sheet Placeholder (Phase 1 wires to POST /api/v1/transactions) */}
-      {quickAddOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="quick-add-title"
-          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/50 p-0 md:p-4"
-        >
-          <div className="w-full md:max-w-md rounded-t-2xl md:rounded-2xl bg-[var(--surface-card)] border border-[var(--surface-border)] p-5 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h2 id="quick-add-title" className="text-base font-semibold">
-                Quick-Add Entry (Preview)
-              </h2>
-              <button
-                type="button"
-                aria-label="Close quick add dialog"
-                onClick={() => setQuickAddOpen(false)}
-                className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="text-sm text-[var(--text-muted)] mb-4">
-              Phase 1 connects this 2-tap drawer directly to the deterministic ledger API.
-              Supported entry types enforce strict transfer and credit-card settlement rules:
-            </p>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              {[
-                TransactionType.EXPENSE,
-                TransactionType.INCOME,
-                TransactionType.TRANSFER,
-                TransactionType.CREDIT_CARD_PAYMENT,
-              ].map((txType) => (
-                <div
-                  key={txType}
-                  className="rounded-xl border border-[var(--surface-border)] px-3 py-2.5 font-mono"
-                >
-                  {txType}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      <QuickAddModal open={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
     </div>
   );
 }

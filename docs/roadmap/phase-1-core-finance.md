@@ -6,11 +6,11 @@
 
 ## Milestone 1.1: Authentication & Multi-User Isolation
 
-- [ ] `[Shared]` `[P0]` Define `RegisterSchema`, `LoginSchema`, `AuthSessionResponse`, and `UserProfileDto` in `packages/shared`.
-- [ ] `[Backend]` `[P0]` Implement Drizzle tables `users` and `refresh_sessions` and generate initial SQL migration.
-- [ ] `[Backend]` `[P0]` Build `AuthModule` with `Argon2id` password hashing, short-lived access JWT (`15m`), rotating refresh tokens (`7d`), and session revocation (`POST /api/v1/auth/logout`).
-- [ ] `[Backend]` `[P0]` Add `JwtAuthGuard`, `@CurrentUser()` decorator, and per-IP auth rate limiting.
-- [ ] `[Frontend]` `[P0]` Build mobile-first `/login` and `/register` pages with accessible form validation and session token refresh interceptor.
+- [x] `[Shared]` `[P0]` Define `RegisterSchema`, `LoginSchema`, `AuthSessionResponse`, and `UserProfileDto` in `packages/shared`.
+- [x] `[Backend]` `[P0]` Implement Drizzle tables `users` and `refresh_sessions` and generate initial SQL migration.
+- [x] `[Backend]` `[P0]` Build `AuthModule` with `Argon2id` password hashing, short-lived access JWT (`15m`), rotating refresh tokens (`7d`), and session revocation (`POST /api/v1/auth/logout`).
+- [x] `[Backend]` `[P0]` Add `JwtAuthGuard`, `@CurrentUser()` decorator, and per-IP auth rate limiting.
+- [x] `[Frontend]` `[P0]` Build mobile-first `/login` and `/register` pages with accessible form validation and session token refresh interceptor.
 
 ### Milestone 1.1 Definition of Done & Verification Tests
 - **DoD:** Users can register, sign in across two browsers/devices, refresh tokens seamlessly, and revoke sessions.
@@ -22,11 +22,11 @@
 
 ## Milestone 1.2: Accounts, 3-Account Wall & FD-Backed Collateral
 
-- [ ] `[Shared]` `[P0]` Finalize `CreateAccountSchema`, `UpdateAccountSchema`, and `AccountSummaryDto` (separating liquid vs. locked vs. liability vs. invested).
-- [ ] `[Backend]` `[P0]` Add `accounts` Drizzle schema + constraints (`credit_limit > 0`, `collateral_fd_account_id <> id`) and generate migration.
-- [ ] `[Backend]` `[P0]` Implement `AccountsModule` (`POST/GET/PATCH/DELETE /api/v1/accounts`) with strict `user_id` ownership checks and nominee flag metadata.
-- [ ] `[Backend]` `[P0]` Implement deterministic `GET /api/v1/accounts/summary` computing Liquid Cash, Locked Collateral (`COLLATERAL_FD`), Credit Liability, and Net Worth.
-- [ ] `[Frontend]` `[P0]` Build `/accounts` management UI grouped by 3-Account Wall (`INCOME_BILLS`, `EMERGENCY_SHIELD`, `INVESTMENTS`, plus Credit & Collateral).
+- [x] `[Shared]` `[P0]` Finalize `CreateAccountSchema`, `UpdateAccountSchema`, and `AccountSummaryDto` (separating liquid vs. locked vs. liability vs. invested).
+- [x] `[Backend]` `[P0]` Add `accounts` Drizzle schema + constraints (`credit_limit > 0`, `collateral_fd_account_id <> id`) and generate migration.
+- [x] `[Backend]` `[P0]` Implement `AccountsModule` (`POST/GET/PATCH/DELETE /api/v1/accounts`) with strict `user_id` ownership checks and nominee flag metadata.
+- [x] `[Backend]` `[P0]` Implement deterministic `GET /api/v1/accounts/summary` computing Liquid Cash, Locked Collateral (`COLLATERAL_FD`), Credit Liability, and Net Worth.
+- [x] `[Frontend]` `[P0]` Build `/accounts` management UI grouped by 3-Account Wall (`INCOME_BILLS`, `EMERGENCY_SHIELD`, `INVESTMENTS`, plus Credit & Collateral).
 
 ### Milestone 1.2 Definition of Done & Verification Tests
 - **DoD:** Users can create bank accounts, secured/unsecured credit cards, and FDs; locked collateral FDs are never counted inside Liquid Emergency Cash.
@@ -38,13 +38,13 @@
 
 ## Milestone 1.3: Deterministic Ledger, Transfers & Credit-Card Settlements
 
-- [ ] `[Shared]` `[P0]` Finalize `CreateTransactionSchema`, `TransactionFilterSchema`, and `CursorPage<TransactionDto>`.
-- [ ] `[Backend]` `[P0]` Add `categories`, `transactions`, and `idempotency_keys` Drizzle tables + `CHECK` constraints + partial unique index on `external_ref_hash`.
-- [ ] `[Backend]` `[P0]` Implement `LedgerService` inside `db.transaction()` with ascending UUID `SELECT ... FOR UPDATE` row locking and `Idempotency-Key` replay handling.
-- [ ] `[Backend]` `[P0]` Implement `GET /api/v1/transactions` with keyset cursor pagination `(occurred_at DESC, id DESC)` and filters (account, category, type, date range).
-- [ ] `[Backend]` `[P1]` Seed default generic starter categories on user registration (customizable/deletable per user).
-- [ ] `[Frontend]` `[P0]` Wire the mobile Quick-Add FAB (`2–3` tap flow) to `POST /api/v1/transactions` with client-generated `Idempotency-Key`.
-- [ ] `[Frontend]` `[P0]` Build `/transactions` cursor-paginated timeline with clear badges distinguishing `TRANSFER` and `CREDIT_CARD_PAYMENT` from `EXPENSE`.
+- [x] `[Shared]` `[P0]` Finalize `CreateTransactionSchema`, `TransactionFilterSchema`, and `CursorPage<TransactionDto>`.
+- [x] `[Backend]` `[P0]` Add `categories`, `transactions`, and `idempotency_keys` Drizzle tables + `CHECK` constraints + partial unique index on `external_ref_hash`.
+- [x] `[Backend]` `[P0]` Implement `LedgerService` inside `db.transaction()` with ascending UUID `SELECT ... FOR UPDATE` row locking and `Idempotency-Key` replay handling.
+- [x] `[Backend]` `[P0]` Implement `GET /api/v1/transactions` with keyset cursor pagination `(occurred_at DESC, id DESC)` and filters (account, category, type, date range).
+- [x] `[Backend]` `[P1]` Seed default generic starter categories on user registration (customizable/deletable per user).
+- [x] `[Frontend]` `[P0]` Wire the mobile Quick-Add FAB (`2–3` tap flow) to `POST /api/v1/transactions` with client-generated `Idempotency-Key`.
+- [x] `[Frontend]` `[P0]` Build `/transactions` cursor-paginated timeline with clear badges distinguishing `TRANSFER` and `CREDIT_CARD_PAYMENT` from `EXPENSE`.
 
 ### Milestone 1.3 Definition of Done & Verification Tests
 - **DoD:** Every balance change is atomic, idempotent, and obeys transfer and credit-card settlement invariants.
@@ -58,11 +58,11 @@
 
 ## Milestone 1.4: Monthly Cashflow, Budgets & Mobile Safe-to-Spend Dashboard
 
-- [ ] `[Shared]` `[P0]` Define `MonthlySummaryDto`, `CategorySpendDto`, and `SafeToSpendDto` contracts.
-- [ ] `[Backend]` `[P0]` Implement deterministic SQL aggregation endpoint `GET /api/v1/analytics/monthly-summary?month=YYYY-MM` (income, expense, savings rate, category breakdown, budget utilization).
-- [ ] `[Backend]` `[P0]` Implement `GET /api/v1/analytics/safe-to-spend` using user's liquid checking balance, remaining days in month, and upcoming unpaid essentials.
-- [ ] `[Frontend]` `[P0]` Replace `/` overview placeholders with live Daily Safe-to-Spend card, Monthly Income vs. Spend summary, Top Categories chart, and PWA offline shell polish.
-- [ ] `[Frontend]` `[P1]` Add Playwright E2E smoke suite running at `375x812` mobile viewport and `1280x800` desktop viewport.
+- [x] `[Shared]` `[P0]` Define `MonthlySummaryDto`, `CategorySpendDto`, and `SafeToSpendDto` contracts.
+- [x] `[Backend]` `[P0]` Implement deterministic SQL aggregation endpoint `GET /api/v1/analytics/monthly-summary?month=YYYY-MM` (income, expense, savings rate, category breakdown, budget utilization).
+- [x] `[Backend]` `[P0]` Implement `GET /api/v1/analytics/safe-to-spend` using user's liquid checking balance, remaining days in month, and upcoming unpaid essentials.
+- [x] `[Frontend]` `[P0]` Replace `/` overview placeholders with live Daily Safe-to-Spend card, Monthly Income vs. Spend summary, Top Categories chart, and PWA offline shell polish.
+- [x] `[Frontend]` `[P1]` Add Playwright E2E smoke suite running at `375x812` mobile viewport and `1280x800` desktop viewport.
 
 ### Milestone 1.4 Definition of Done & Verification Tests
 - **DoD:** Overview page accurately answers Questions 1–4 from live PostgreSQL state and works smoothly on mobile and desktop viewports.

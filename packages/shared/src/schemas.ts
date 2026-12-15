@@ -3,6 +3,7 @@ import {
   AccountType,
   AccountWallTag,
   BucketType,
+  CategoryKind,
   LifeStageMode,
   SUPPORTED_CURRENCY_CODES,
   TransactionType,
@@ -29,6 +30,18 @@ export const CreateAccountSchema = z.object({
   collateralFdAccountId: z.string().uuid().optional(),
   nomineeAdded: z.boolean().default(false),
 });
+
+export const UpdateAccountSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    institutionName: z.string().trim().max(120).nullable().optional(),
+    wallTag: z.nativeEnum(AccountWallTag).optional(),
+    bucketType: z.nativeEnum(BucketType).nullable().optional(),
+    creditLimit: PositiveDecimalMoneyStringSchema.nullable().optional(),
+    collateralFdAccountId: z.string().uuid().nullable().optional(),
+    nomineeAdded: z.boolean().optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, 'At least one field must be provided');
 
 export const CreateTransactionSchema = z
   .object({
@@ -74,6 +87,66 @@ export const StrategyProfileSchema = z.object({
   autoSweepMinThreshold: DecimalMoneyStringSchema.optional(),
 });
 
+export const RegisterSchema = z.object({
+  email: z.string().trim().email('Valid email address is required').toLowerCase(),
+  displayName: z.string().trim().min(2, 'Display name must be at least 2 characters').max(80),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters')
+    .max(128)
+    .regex(/[A-Za-z]/, 'Password must include at least one letter')
+    .regex(/\d/, 'Password must include at least one number'),
+  defaultCurrency: z.enum(SUPPORTED_CURRENCY_CODES).default('INR'),
+});
+
+export const LoginSchema = z.object({
+  email: z.string().trim().email('Valid email address is required').toLowerCase(),
+  password: z.string().min(1, 'Password is required').max(128),
+});
+
+export const RefreshTokenSchema = z.object({
+  refreshToken: z.string().trim().min(16, 'Refresh token is required'),
+});
+
+export const LogoutSchema = z.object({
+  refreshToken: z.string().trim().min(16).optional(),
+});
+
+export type RegisterDto = z.infer<typeof RegisterSchema>;
+export type LoginDto = z.infer<typeof LoginSchema>;
+export type RefreshTokenDto = z.infer<typeof RefreshTokenSchema>;
+export type LogoutDto = z.infer<typeof LogoutSchema>;
+
+export const CreateCategorySchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  kind: z.nativeEnum(CategoryKind),
+  isEssential: z.boolean().default(false),
+  monthlyBudgetLimit: PositiveDecimalMoneyStringSchema.optional(),
+  icon: z.string().trim().max(40).optional(),
+});
+
+export const TransactionFilterSchema = z.object({
+  accountId: z.string().uuid().optional(),
+  categoryId: z.string().uuid().optional(),
+  transactionType: z.nativeEnum(TransactionType).optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export const MonthlySummaryQuerySchema = z.object({
+  month: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Month must be in YYYY-MM format')
+    .optional(),
+});
+
+export type CreateCategoryDto = z.infer<typeof CreateCategorySchema>;
+export type TransactionFilterDto = z.infer<typeof TransactionFilterSchema>;
+export type MonthlySummaryQueryDto = z.infer<typeof MonthlySummaryQuerySchema>;
+
 export type CreateAccountDto = z.infer<typeof CreateAccountSchema>;
+export type UpdateAccountDto = z.infer<typeof UpdateAccountSchema>;
 export type CreateTransactionDto = z.infer<typeof CreateTransactionSchema>;
 export type StrategyProfileDto = z.infer<typeof StrategyProfileSchema>;
