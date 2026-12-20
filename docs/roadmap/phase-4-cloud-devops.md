@@ -1,190 +1,202 @@
-# Phase 4: DevOps, Free-Tier Production Hosting & AWS IaC Practice Lab
+# Phase 4: DevOps, Free-Tier Production Hosting & IaC
 
-**Owner:** DevOps Track (Collaborator Guide)  
-**Goal:** Ship SpendWise live for 2–3 users at **\$0/month** using **Track 1 (Option B — Managed Serverless Free Tiers)**, while optionally practicing production AWS Infrastructure-as-Code via **Track 2 (AWS Terraform Learning Lab)**.
+**Owner:** DevOps Track (yasharth-0910)
+**Goal:** Ship SpendWise live for 2-3 users at **\$0/month** on managed free tiers, with CI/CD, backups, monitoring and Infrastructure-as-Code, and learn real DevOps along the way.
+**Budget rule:** Nothing in this phase may bill. If a provider asks for a card (even just to verify), it is flagged below and the team decides.
 
----
+Phase 4 is split into **Stages**. Each stage lands on its own branch (`devops/sN-<short-desc>`) through small PRs, and has a clear **Done when**. Stages 1-8 do not depend on Phase 3.
 
-## Choose Your Track Clearly
+| Stage | Focus                                                 | Status                        |
+| ----- | ----------------------------------------------------- | ----------------------------- |
+| 0     | Access & decisions                                    | In progress                   |
+| 1     | CI green + quality gates                              | Done except branch protection |
+| 2     | Containers that run + production-safe API             | Next                          |
+| 3     | First live deploy (by hand)                           |                               |
+| 4     | CD + keep-alive + recurring cron                      |                               |
+| 5     | Backups, restore drill, integration & E2E tests in CI |                               |
+| 6     | Observability + runbooks                              |                               |
+| 7     | Security scanning + cleanup                           |                               |
+| 8     | Infrastructure-as-Code for the free stack             |                               |
+| 9     | Optional labs (AWS Terraform, Oracle k3s)             | Optional                      |
 
-| Track                                                       | Purpose                                                      | Monthly Cost                                                | Key Services                                                                                                                                                                                             |
-| ----------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Track 1: Option B Serverless** _(Live Production)_        | Always-available app for 2–3 users                           | **\$0/month**                                               | **Vercel Hobby** (`web`), **Koyeb/Render Free** (`api` + `ai`), **Neon/Supabase Free** (`PostgreSQL 18 + pgvector`), **Cloudflare R2 Free** (`documents`), **GitHub Actions** (`CI/CD + Cron + Backups`) |
-| **Track 2: AWS Terraform Lab** _(Learning & Practice Only)_ | Hands-on Terraform, VPC, ECS Fargate, RDS, ALB, ACM practice | **Paid if left running** (~\$25–\$50+/mo for Fargate + ALB) | `infrastructure/terraform/` modules (`vpc`, `rds-postgres`, `redis`, `s3-vault`, `ecs-cluster`) — **must run `terraform destroy` immediately after verification**                                        |
-
----
-
-## Milestone 4.1: Production Containers & Hardened Runtime _(Shared Foundation)_
-
-Applies to both Option B container hosts (Koyeb/Render) and AWS ECS Fargate.
-
-### Step-by-Step Walkthrough
-
-#### Step 4.1.1 — Add `.dockerignore` & Harden Existing Dockerfiles
-
-- [ ] `[DevOps]` `[P0]` Create a root `.dockerignore` excluding `node_modules`, `.next`, `dist`, `.git`, `.env*`, `.venv`, `data/raw`, `coverage`, and `*.tfstate*` so build contexts stay tiny and secrets never enter image layers.
-- [ ] `[DevOps]` `[P0]` Harden [`infrastructure/docker/api.Dockerfile`](../../infrastructure/docker/api.Dockerfile):
-  - Copy built `@spendwise/shared` (`dist/` + `package.json`) and `apps/api/dist/` + `apps/api/drizzle/` (required to run Drizzle migrations from the container!).
-  - Run as non-root `USER node` (Alpine built-in UID `1000`).
-  - Add `HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD wget -qO- http://127.0.0.1:4000/api/v1/health || exit 1`.
-- [ ] `[DevOps]` `[P0]` Harden [`infrastructure/docker/web.Dockerfile`](../../infrastructure/docker/web.Dockerfile):
-  - Set `output: 'standalone'` in `apps/web/next.config.ts` to shrink the production image dramatically.
-  - Run as non-root `USER node` and add `HEALTHCHECK` against `http://127.0.0.1:3000/health`.
-- [ ] `[DevOps]` `[P0]` Harden [`infrastructure/docker/ai.Dockerfile`](../../infrastructure/docker/ai.Dockerfile):
-  - Create non-root user (`adduser --disabled-password --gecos "" appuser`), switch to `USER appuser`, and add `HEALTHCHECK` against `http://127.0.0.1:8000/health`.
-- [ ] `[DevOps]` `[P1]` Add `infrastructure/docker/workers.Dockerfile` for `services/workers` (used when running BullMQ locally or in the AWS lab).
-
-#### Step 4.1.2 — PWA Offline Shell & Mobile Core Web Vitals
-
-- [ ] `[Frontend]` `[P1]` Add a lightweight service worker (`apps/web/public/sw.js`) or offline fallback page (`/offline`) caching static app shell assets (never caching private financial API responses!).
-- [ ] `[Frontend]` `[P1]` Verify mobile Lighthouse scores (`LCP < 2.5s`, `INP < 200ms`, `CLS < 0.1`) at `375x812`.
-
-### Milestone 4.1 Verification Tests
-
-- [ ] `[DevOps]` Build all Docker images locally and verify non-root UID + passing healthchecks:
-  ```bash
-  docker build -f infrastructure/docker/api.Dockerfile -t spendwise-api:local .
-  docker build -f infrastructure/docker/ai.Dockerfile -t spendwise-ai:local .
-  docker run --rm --entrypoint id spendwise-api:local   # expect uid=1000(node)
-  ```
+**Why this order:** CD can't come before CI is green (it would auto-deploy broken code), and it needs images that actually start plus one known-good deploy. So: CI, then containers, then a manual deploy, then automate it.
 
 ---
 
-## Milestone 4.2A (Track 1 — Primary \$0 Production): Option B Serverless Deployment
+## Target Production Architecture (\$0)
 
-**Architecture Overview:**
+```text
+              users (phone PWA / desktop)
+                         |
+                  Vercel Hobby (web)
+         same-origin /api/* rewrite (no CORS, HttpOnly cookies possible later)
+                         |
+           Render Free: api container (image from GHCR)
+           |                   |                      |
+   Neon Free Postgres    Cloudflare R2 vault      Sentry Free
+   (pgvector, pg_trgm)   (presigned URLs only)    (errors)
 
-- `apps/web` -> **Vercel Hobby** (`https://spendwise-*.vercel.app`)
-- `apps/api` -> **Koyeb Free** or **Render Free** (`https://spendwise-api-*.koyeb.app`)
-- `services/ai` -> **Koyeb Free** or **Render Free** (or embedded / scaled-to-zero Python service)
-- `PostgreSQL 18 + pgvector + pg_trgm` -> **Neon Free** (1 GB/project, scales to zero after 5 min idle) or **Supabase Free** (500 MB)
-- `Private Vault` -> **Cloudflare R2 Free** (10 GB, \$0 egress, S3-compatible) or **Supabase Storage** (1 GB)
-- `Recurring Bills & Backups` -> **GitHub Actions Scheduled Cron** (zero 24/7 Redis polling)
+GitHub Actions: CI on every PR -> build images -> push GHCR -> CD on main
+                (migrate -> deploy image digest -> smoke test)
+                + daily recurring-bills cron + daily encrypted pg_dump backup
+Keep-alive:     cron-job.org every 10 min -> /api/v1/health/live (no DB)
+Phase 3 later:  ai service on Render Free (sleeping) or Hugging Face Spaces,
+                Redis only if needed -> Upstash Free
+```
 
-### Step-by-Step Walkthrough
+### Stack
 
-#### Step 4.2A.1 — Provision PostgreSQL 18 (`Neon Free` or `Supabase Free`)
+| Need                             | Pick                                                                 | Fallback                                               | Card?                                                          |
+| -------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------- |
+| CI/CD, cron, backups             | GitHub Actions (unlimited minutes on public repos)                   | none                                                   | no                                                             |
+| Container registry               | GHCR                                                                 | Docker Hub                                             | no                                                             |
+| Web                              | Vercel Hobby                                                         | Cloudflare Pages, Netlify                              | no                                                             |
+| API                              | Render Free (Docker)                                                 | Koyeb (card hold, 1 service only), Hugging Face Spaces | no                                                             |
+| AI service (Phase 3)             | Render Free, allowed to sleep                                        | Hugging Face Spaces (Docker)                           | no                                                             |
+| Database                         | Neon Free (1 GB, 100 CU-hours/month, branching)                      | Supabase Free (pauses after 7 idle days)               | no                                                             |
+| Document vault                   | Cloudflare R2 (10 GB, \$0 egress)                                    | Supabase Storage (1 GB)                                | maybe, R2 may ask for a payment method before the first bucket |
+| Queue (only if Phase 3 needs it) | Upstash Redis Free                                                   | none                                                   | no                                                             |
+| Keep-alive + uptime alerts       | cron-job.org + UptimeRobot                                           | GitHub Actions schedule                                | no                                                             |
+| Errors / logs                    | Sentry Free / Grafana Cloud Free                                     | Better Stack                                           | no                                                             |
+| Security scanning                | Dependabot, CodeQL, gitleaks, Trivy                                  | none                                                   | no                                                             |
+| IaC                              | Terraform / OpenTofu (Neon, Vercel, Cloudflare, Render providers)    | AWS lab (costs money)                                  | no                                                             |
+| Local object storage             | RustFS in Docker Compose (MinIO images were removed from Docker Hub) | SeaweedFS                                              | no                                                             |
 
-- [ ] `[DevOps]` `[P0]` Create a PostgreSQL 18 project on **Neon** (recommended: 1 GB limit, no 7-day hard pause) or **Supabase** (500 MB).
-- [ ] `[DevOps]` `[P0]` Run the extension bootstrap from [`infrastructure/docker/postgres/init.sql`](../../infrastructure/docker/postgres/init.sql) in the Neon/Supabase SQL editor:
+Free-tier limits change often. Re-check each provider's pricing page on the day you sign up.
+
+### Free-Tier Rules We Design Around
+
+1. **Health checks are split.** `/api/v1/health/live` never touches the database; `/api/v1/health/ready` does. Pingers and platform probes only hit `live`. If a pinger hit the DB every 10 minutes, Neon would never scale to zero (~186 CU-hours/month, over the 100 free) and would be suspended for the rest of the month.
+2. **Only one Render service stays awake.** Render Free gives 750 instance-hours per workspace per month; one service running 24/7 uses ~744. The api is kept warm; the ai service is allowed to sleep.
+3. **Keep-alive runs on cron-job.org, not only GitHub Actions.** Render sleeps after 15 idle minutes. Actions schedules often start 5-20+ minutes late, so they are only a backup (scheduled on odd minutes like `3,13,23,33,43,53 * * * *`).
+4. **Public repo hygiene.** Actions logs and artifacts are public. Never upload DB dumps as artifacts and never echo query output or secrets in workflows.
+
+---
+
+## Stage 0: Access & Decisions
+
+- [x] DevOps owner added as a repo collaborator.
+- [ ] Repo admin enables branch protection on `main` (see Stage 1).
+- [ ] Team agrees: CI must be green to merge.
+- [ ] Phase 3 owner shares when they will touch `docker-compose.yml`, `.env.example`, `schema.ts`, `drizzle/*`, `packages/shared/*` (high-conflict files).
+- [ ] Web owner OKs the same-origin `/api/*` rewrite.
+- [ ] Decide R2 vs Supabase Storage (card question above).
+
+## Stage 1: CI Green + Quality Gates
+
+- [x] One formatting-only PR (`pnpm format`) so `format:check` passes.
+- [x] Replace removed `next lint` (Next 16) with the ESLint CLI (flat config).
+- [x] Fix pytest import path (`pythonpath = ["."]`) and add `ruff check`.
+- [x] Remove the `|| pnpm install` fallback so lockfile drift fails CI.
+- [x] Add a real Husky `pre-commit` hook running lint-staged.
+- [x] Gitignore `apps/web/next-env.d.ts`.
+- [ ] **Repo admin:** branch protection on `main`: require a PR with 1 approval, require checks `Node (Shared, API, Web, Workers)`, `Python AI Service Checks`, `Validate Docker Compose`, and do not allow bypassing.
+
+**Done when:** CI is green on `main` and a PR with a failing check cannot be merged.
+
+## Stage 2: Containers That Run + Production-Safe API
+
+- [ ] Root `.dockerignore` (`node_modules`, `.next`, `dist`, `.git`, `.env*`, `.venv`, `data/raw`, `coverage`, `*.tfstate*`).
+- [ ] Fix the api start path (build output is `dist/src/main.js`, not `dist/main.js`) in `package.json` and the Dockerfile.
+- [ ] api image via `pnpm deploy --filter @spendwise/api --prod`, include `apps/api/drizzle/`, run as non-root `USER node`, add `HEALTHCHECK`.
+- [ ] web image: `output: 'standalone'` in `next.config.ts`, run `node server.js`, non-root, `HEALTHCHECK`, target < 250 MB.
+- [ ] ai image: non-root user + `HEALTHCHECK`.
+- [ ] Replace MinIO in `docker-compose.yml` with RustFS; create the bucket with the AWS CLI image (coordinate with Phase 3 first).
+- [ ] `drizzle.config.ts` loads `.env` so `pnpm db:migrate` works without exporting variables.
+- [ ] Split health into `/health/live` (no DB) and `/health/ready` (DB).
+- [ ] Validate env at boot (Zod): crash in production if `DATABASE_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET` are missing or still the dev defaults.
+- [ ] `trust proxy` so rate limiting sees real client IPs behind Render; Swagger only outside production; basic security headers.
+- [ ] CI builds all 3 images on every PR and scans them with Trivy (fail on critical).
+
+**Done when:** a fresh clone runs `docker compose up` cleanly; all 3 images start, `docker run --rm --entrypoint id <image>` shows a non-root user, and healthchecks pass; CI builds the images.
+
+```bash
+docker build -f infrastructure/docker/api.Dockerfile -t spendwise-api:local .
+docker run --rm --entrypoint id spendwise-api:local   # expect uid=1000(node)
+```
+
+## Stage 3: First Live Deploy (By Hand)
+
+Doing it manually once shows exactly what CD has to automate.
+
+- [ ] **Neon:** create a project (PostgreSQL 18 if offered), enable extensions, run migrations from a laptop with the direct (non-pooled) URL:
   ```sql
   CREATE EXTENSION IF NOT EXISTS vector;
   CREATE EXTENSION IF NOT EXISTS pgcrypto;
   CREATE EXTENSION IF NOT EXISTS pg_trgm;
   ```
-- [ ] `[DevOps]` `[P0]` Apply all Drizzle migrations from your local terminal (using pooled/direct `DATABASE_URL`):
   ```bash
-  DATABASE_URL="<your_neon_direct_url>" pnpm db:migrate
+  DATABASE_URL="<neon_direct_url>" pnpm db:migrate
   ```
+- [ ] **Vault bucket:** private `spendwise-documents`, CORS allowing `PUT`, `GET`, `HEAD` with `Content-Type` only from the Vercel origin and `http://localhost:3000`, API token scoped to that bucket only (`S3_ENDPOINT`, `S3_REGION=auto`, `S3_BUCKET`, `S3_FORCE_PATH_STYLE=true`).
+- [ ] **Render:** web service from the api image. Env: `NODE_ENV=production`, `DATABASE_URL`, fresh `JWT_SECRET` / `JWT_REFRESH_SECRET` / `CRON_SECRET` (`openssl rand -hex 32`, never the `.env.example` values), `S3_*`, `CORS_ORIGINS`.
+- [ ] **Vercel:** root directory `apps/web`, `/api/*` rewrite to the Render URL, `NEXT_PUBLIC_APP_NAME=SpendWise`.
 
-#### Step 4.2A.2 — Provision Private Bucket (`Cloudflare R2 Free`)
+**Done when:** live E2E on the real URLs passes: register/login, create checking + secured credit card, log an expense, upload a sample PDF to the vault, open the 5-minute presigned link, trigger the recurring endpoint.
 
-- [ ] `[DevOps]` `[P0]` Create a private R2 bucket named `spendwise-documents` (leave public access **disabled**).
-- [ ] `[DevOps]` `[P0]` Add a bucket CORS rule permitting browser direct uploads (`PUT`, `GET`, `HEAD`) **only** from your Vercel origin (`https://<your-vercel-app>.vercel.app`) and `http://localhost:3000`, allowing `Content-Type` header.
-- [ ] `[DevOps]` `[P0]` Generate an R2 API token scoped solely to `spendwise-documents` (Object Read & Write) and record:
-  - `S3_ENDPOINT=https://<account_id>.r2.cloudflarestorage.com`
-  - `S3_REGION=auto`
-  - `S3_BUCKET=spendwise-documents`
-  - `S3_FORCE_PATH_STYLE=true`
+## Stage 4: CD + Keep-Alive + Recurring Cron
 
-#### Step 4.2A.3 — Deploy `apps/api` and `services/ai` (`Koyeb Free` / `Render Free`)
-
-- [ ] `[DevOps]` `[P0]` Deploy `apps/api` using [`infrastructure/docker/api.Dockerfile`](../../infrastructure/docker/api.Dockerfile) on Koyeb/Render Free with environment variables:
-  - `NODE_ENV=production`, `APP_PORT=4000`, `DATABASE_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET` (distinct 64-char hex secrets), `CRON_SECRET`, `S3_*`, `CORS_ORIGINS=https://<your-vercel-app>.vercel.app`.
-- [ ] `[DevOps]` `[P0]` Deploy `services/ai` using [`infrastructure/docker/ai.Dockerfile`](../../infrastructure/docker/ai.Dockerfile) with `GEMINI_API_KEY`, `GEMINI_MODEL_PRIMARY=gemini-3.8-flash`, `GEMINI_MODEL_LITE=gemini-3.5-flash-lite`, `GEMINI_EMBEDDING_MODEL=gemini-embedding-001`, `GEMINI_EMBEDDING_DIM=768`, `JWT_SECRET`, and `API_BASE_URL=https://<api-url>/api/v1`.
-- [ ] `[DevOps]` `[P0]` Verify both `/api/v1/health` and `/health` return `200 OK`. _(Expect a 1–5s cold start on the first request after idle periods.)_
-
-#### Step 4.2A.4 — Deploy `apps/web` (`Vercel Hobby`)
-
-- [ ] `[DevOps]` `[P0]` Connect the GitHub repo to **Vercel Hobby**, set Root Directory to `apps/web`, and set:
-  - `NEXT_PUBLIC_API_URL=https://<your-api-domain>/api/v1`
-  - `NEXT_PUBLIC_APP_NAME=SpendWise`
-- [ ] `[DevOps]` `[P0]` Verify `https://<your-vercel-app>.vercel.app/health` and install the PWA on mobile Chrome/Safari ("Add to Home Screen").
-
-#### Step 4.2A.5 — Automate CD & Recurring Cron (`.github/workflows/`)
-
-- [ ] `[DevOps]` `[P0]` Create `.github/workflows/cd.yml` triggered on push to `main`:
-  1. Run `pnpm --filter @spendwise/api db:migrate` against `secrets.DATABASE_URL`.
-  2. Trigger Koyeb/Render & Vercel deploy hooks (or auto-deploy on green CI).
-- [ ] `[DevOps]` `[P0]` Create `.github/workflows/recurring-cron.yml` running daily (`cron: '30 3 * * *'` UTC = `09:00 IST`):
+- [ ] `.github/workflows/cd.yml`: on green CI on `main` -> build and push images to GHCR -> run `db:migrate` in a `production` GitHub Environment with required approval -> deploy that exact image digest to Render -> smoke test `/api/v1/health/ready`, fail loudly if not 200.
+- [ ] Vercel auto-deploys `main` and builds a preview per PR.
+- [ ] Keep-alive: cron-job.org every 10 min on `/api/v1/health/live`, plus `.github/workflows/keep-alive.yml` as backup.
+- [ ] `.github/workflows/recurring-cron.yml`, daily at `30 3 * * *` UTC (09:00 IST) plus `workflow_dispatch`:
   ```yaml
   - name: Trigger idempotent recurring bills processor
     run: |
       curl --fail --retry 3 -X POST \
         -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
-        "${{ secrets.API_PUBLIC_URL }}/internal/recurring/run"
+        "${{ secrets.API_PUBLIC_URL }}/api/v1/internal/recurring/run"
   ```
+- [ ] Pin third-party actions to commit SHAs.
+- [ ] Migrations follow expand-then-contract (add new columns/tables first, remove old ones in a later deploy) so a rollback never breaks the running app.
 
-### Milestone 4.2A Verification Tests
+**Done when:** merging to `main` deploys on its own, the api stays warm through a full day, and the cron runs on schedule.
 
-- [ ] `[DevOps]` Live E2E check against production URLs: register/login -> create checking + secured credit card -> log expense -> upload a sample PDF to R2 vault -> open 5-minute presigned link -> trigger `recurring-cron.yml` manually (`workflow_dispatch`) and confirm `200 OK`.
+## Stage 5: Backups, Restore Drill, Tests in CI
 
----
+- [ ] `.github/workflows/backup-db.yml`, daily: run `pg_dump --format=custom --no-owner` via the `postgres:18` Docker image (the runner's client is older than the server), encrypt with `gpg --batch --symmetric` using `BACKUP_PASSPHRASE`, upload `spendwise-YYYY-MM-DD.dump.gpg` to the vault's `backups/` prefix, prune copies older than 14 days. Never upload as an Actions artifact.
+- [ ] Restore drill: download the latest backup, decrypt, `pg_restore` into a fresh local Postgres, compare row counts and `GET /api/v1/accounts/summary` with production.
+- [ ] CI: API integration tests against a Postgres service container (row locks, idempotency, transfers, credit card settlement).
+- [ ] CI: Playwright smoke test at `375x812`.
 
-## Milestone 4.2B (Track 2 — Optional AWS Learning Lab): Terraform IaC
+**Done when:** a restore from last night's backup matches production numbers, and integration + E2E tests run on every PR.
+
+## Stage 6: Observability + Runbooks
+
+- [ ] Structured JSON logs in `apps/api` (and `services/ai` later) with `requestId`, `method`, `path`, `statusCode`, `durationMs`; redact `Authorization`, cookies, passwords, tokens and CSV/payslip content.
+- [ ] Sentry on api and web; UptimeRobot alerts on `/health/live`.
+- [ ] Runbooks in `docs/runbooks/`:
+  - `cold-starts-and-cron.md` (Render sleep, Neon wake, re-running a missed cron)
+  - `migration-rollback.md`
+  - `backup-restore-drill.md`
+  - `gemini-quota-fallback.md` (once Phase 3 ships)
+
+**Done when:** an error in production shows up in Sentry with a `requestId` that can be found in the logs.
+
+## Stage 7: Security Scanning + Cleanup
+
+- [ ] Dependabot (or Renovate), CodeQL and gitleaks in CI.
+- [ ] Resolve the open `zod` advisory (check Zod 3 vs 4 compatibility first).
+- [ ] Remove unused Jest dependencies from `apps/api`; make the workers test real instead of `|| true`.
+- [ ] Fix docs drift (password hashing is scrypt in code; workers are still a stub).
+- [ ] Optional, with the web owner: move tokens from `localStorage` to HttpOnly cookies now that web and api share an origin.
+
+## Stage 8: Infrastructure-as-Code (\$0)
+
+- [ ] Terraform/OpenTofu for what actually runs: Neon project + branches, Vercel project + env vars, R2 bucket + CORS, Render service where the provider supports it. Remote state in HCP Terraform Free or an S3-compatible backend.
+- [ ] CI on PRs touching `infrastructure/`: `terraform fmt -check`, `validate`, `plan`, plus `tfsec` or `checkov`.
+- [ ] Stretch: a Neon branch per PR as a preview database.
+
+## Stage 9: Optional Labs
 
 > [!CAUTION]
-> **Cost & Billing Safety Warning (Read Before Running `terraform apply`):**
-> **AWS Fargate has NO free tier** (~\$9–\$10/mo per tiny 24/7 task) and **Application Load Balancers bill hourly** (~\$16+/mo). Only run `terraform apply` in this track for short hands-on learning sessions, **set a \$5 AWS Billing Alarm first**, and **always run `terraform destroy` immediately after verifying your lab!**
+> These can cost money. **AWS Fargate has no free tier** (~\$9-10/month per small 24/7 task) and **ALBs bill hourly** (~\$16+/month). Set a **\$5 AWS Budget alarm first** and run `terraform destroy` the same day.
 
-### Step-by-Step Walkthrough
+- **AWS Terraform lab** (`infrastructure/terraform/`): modules `vpc`, `rds-postgres`, `redis`, `s3-vault` (public access blocked, SSE-KMS, versioning), `ecs-cluster` (ECR, Fargate, ALB + ACM, CloudWatch logs with 14-day retention). Remote state in a versioned S3 bucket with `use_lockfile = true`. `terraform plan`, short `apply`, verify `/api/v1/health/live` through the ALB, then `terraform destroy` and confirm zero billable resources remain.
+- **Oracle Cloud Always Free:** an ARM VM running k3s or Docker Compose with Caddy and a Cloudflare Tunnel, for hands-on Linux, networking, TLS and Kubernetes. Needs a card and free ARM capacity is often scarce.
 
-#### Step 4.2B.1 — Billing Alarm & Remote State Bootstrap
+## Waits on Phase 3
 
-- [ ] `[DevOps]` `[P1]` In the AWS Console, enable Billing Alerts and create a CloudWatch alarm + AWS Budget at **\$5 USD**.
-- [ ] `[DevOps]` `[P1]` Create a private, versioned S3 bucket (`spendwise-tfstate-<account_id>`) for remote Terraform state and configure `backend "s3"` in [`infrastructure/terraform/environments/prod/main.tf`](../../infrastructure/terraform/environments/prod/main.tf) (with `use_lockfile = true` for Terraform `>= 1.10`).
-
-#### Step 4.2B.2 — Implement Reusable Terraform Modules (`infrastructure/terraform/modules/`)
-
-- [ ] `[DevOps]` `[P1]` **`modules/vpc/`:** Create VPC (`10.0.0.0/16`), 2 public subnets (ALB), 2 private subnets (ECS + RDS + Redis). _(Lab cost tip: avoid multi-AZ NAT Gateways during short practice labs—use VPC endpoints or public subnets with strict Security Groups when testing for 1 hour.)_
-- [ ] `[DevOps]` `[P1]` **`modules/rds-postgres/`:** Provision `aws_db_instance` (`postgres` 18, `db.t4g.micro`, encrypted storage, private subnet group, Security Group allowing TCP `5432` **only** from ECS task Security Group, automated backup retention `7` days).
-- [ ] `[DevOps]` `[P1]` **`modules/redis/`:** Provision ElastiCache Redis/Valkey (`cache.t4g.micro`), Security Group allowing TCP `6379` **only** from ECS tasks.
-- [ ] `[DevOps]` `[P1]` **`modules/s3-vault/`:** Provision private S3 bucket (`aws_s3_bucket_public_access_block` all `true`, SSE-KMS encryption, versioning enabled, lifecycle rule expiring `raw/` temp uploads after 90 days).
-- [ ] `[DevOps]` `[P1]` **`modules/ecs-cluster/`:** Provision ECR repositories (`web`, `api`, `ai`, `workers`), ECS cluster, Fargate task definitions pulling secrets from AWS Secrets Manager / SSM Parameter Store, ALB + ACM HTTPS listener, and CloudWatch Log Groups (`14`-day retention).
-
-#### Step 4.2B.3 — Validate, Plan, Apply (Lab), and Destroy
-
-- [ ] `[DevOps]` `[P1]` Wire `staging/` and `prod/` stacks calling all 5 modules, then run static validation in CI & locally:
-  ```bash
-  cd infrastructure/terraform/environments/prod
-  terraform fmt -check -recursive ../..
-  terraform init
-  terraform validate
-  terraform plan -out=tfplan
-  ```
-- [ ] `[DevOps]` `[P1]` Run IaC security scanners (`tfsec .` or `checkov -d .`) and fix any high/critical findings (public S3, unencrypted RDS, `0.0.0.0/0` DB ingress).
-- [ ] `[DevOps]` `[P1]` _(Optional live lab)_ Run `terraform apply tfplan`, test `/api/v1/health` through the ALB, screenshot/document your verification, and **immediately tear down**:
-  ```bash
-  terraform destroy
-  ```
-  Confirm in AWS Console (EC2 Load Balancers, ECS Clusters, RDS Databases, ElastiCache, NAT Gateways) that **0 billable resources remain**.
-
----
-
-## Milestone 4.3: Free-Tier Observability, Encrypted Backups & Runbooks
-
-### Step-by-Step Walkthrough
-
-#### Step 4.3.1 — Structured Logs & Free-Tier Telemetry
-
-- [ ] `[DevOps]` `[P0]` Configure structured JSON logging in `apps/api` and `services/ai` emitting `requestId` (`X-Request-ID`), `method`, `path`, `statusCode`, and `durationMs` (never logging tokens, passwords, or CSV/payslip contents).
-- [ ] `[DevOps]` `[P0]` Wire **Sentry Developer Free** (5k errors/mo) or **Grafana Cloud Free** (50 GB logs/traces via `OTEL_EXPORTER_OTLP_ENDPOINT`) for error alerts.
-
-#### Step 4.3.2 — Automated Encrypted `pg_dump` Backups to Cloudflare R2
-
-- [ ] `[DevOps]` `[P0]` Create `.github/workflows/backup-db.yml` running daily:
-  1. Run `pg_dump "$DATABASE_URL" --format=custom --no-owner --file=spendwise.dump`.
-  2. Encrypt symmetrically using `gpg --batch --yes --passphrase "$BACKUP_PASSPHRASE" -c spendwise.dump`.
-  3. Upload `spendwise-YYYY-MM-DD.dump.gpg` to `backups/` in private Cloudflare R2 via AWS CLI / `rclone` and prune snapshots older than 14 days.
-
-#### Step 4.3.3 — Operational Runbooks (`docs/runbooks/`)
-
-- [ ] `[DevOps]` `[P1]` Author concise, step-by-step runbooks:
-  - `docs/runbooks/cold-starts-and-cron.md` (diagnosing Koyeb/Render sleep & re-running missed GitHub Actions recurring cron)
-  - `docs/runbooks/gemini-quota-fallback.md` (handling Gemini `429 RESOURCE_EXHAUSTED` without affecting deterministic ledger/ETL)
-  - `docs/runbooks/migration-rollback.md` (safely reverting a bad Drizzle schema deployment)
-  - `docs/runbooks/backup-restore-drill.md` (exact commands to decrypt `.dump.gpg` and restore into fresh PostgreSQL)
-
-### Milestone 4.3 Verification Tests
-
-- [ ] `[DevOps]` **Backup & Restore Drill:** Download the latest `spendwise-*.dump.gpg` from R2, decrypt locally, restore into a fresh Docker PostgreSQL container (`pg_restore`), and verify row counts + `GET /api/v1/accounts/summary` balances match 100%.
+- Deploying the real AI service (today it only serves `/health`).
+- Redis/BullMQ workers in production.
+- Gemini quota runbook.
