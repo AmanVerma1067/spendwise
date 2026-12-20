@@ -69,11 +69,7 @@ export const lifeStageModeEnum = pgEnum('life_stage_mode', [
 
 export const bucketStatusEnum = pgEnum('bucket_status', ['BUILDING', 'FULL', 'PAUSED']);
 
-export const recurringCadenceEnum = pgEnum('recurring_cadence', [
-  'MONTHLY',
-  'QUARTERLY',
-  'YEARLY',
-]);
+export const recurringCadenceEnum = pgEnum('recurring_cadence', ['MONTHLY', 'QUARTERLY', 'YEARLY']);
 
 export const taxRegimeEnum = pgEnum('tax_regime', ['NEW', 'OLD']);
 
@@ -147,7 +143,10 @@ export const accounts = pgTable(
   (table) => [
     index('accounts_user_archived_idx').on(table.userId, table.isArchived),
     index('accounts_user_wall_idx').on(table.userId, table.wallTag),
-    check('accounts_credit_limit_positive_chk', sql`${table.creditLimit} IS NULL OR ${table.creditLimit} > 0`),
+    check(
+      'accounts_credit_limit_positive_chk',
+      sql`${table.creditLimit} IS NULL OR ${table.creditLimit} > 0`,
+    ),
     check(
       'accounts_collateral_not_self_chk',
       sql`${table.collateralFdAccountId} IS NULL OR ${table.collateralFdAccountId} <> ${table.id}`,
@@ -170,7 +169,11 @@ export const categories = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    uniqueIndex('categories_user_name_kind_uidx').on(table.userId, sql`lower(${table.name})`, table.kind),
+    uniqueIndex('categories_user_name_kind_uidx').on(
+      table.userId,
+      sql`lower(${table.name})`,
+      table.kind,
+    ),
   ],
 );
 
@@ -247,18 +250,14 @@ export const strategyProfiles = pgTable('strategy_profiles', {
   userId: uuid('user_id')
     .primaryKey()
     .references(() => users.id, { onDelete: 'cascade' }),
-  lifeStageMode: lifeStageModeEnum('life_stage_mode')
-    .notNull()
-    .default('STABILIZING_EARLY_CAREER'),
+  lifeStageMode: lifeStageModeEnum('life_stage_mode').notNull().default('STABILIZING_EARLY_CAREER'),
   currency: char('currency', { length: 3 }).notNull().default('INR'),
   monthlySurvivalBaseline: numeric('monthly_survival_baseline', {
     precision: 18,
     scale: 2,
   }).notNull(),
   emergencyTargetMonths: integer('emergency_target_months').notNull().default(6),
-  emiCeilingPct: numeric('emi_ceiling_pct', { precision: 5, scale: 2 })
-    .notNull()
-    .default('30.00'),
+  emiCeilingPct: numeric('emi_ceiling_pct', { precision: 5, scale: 2 }).notNull().default('30.00'),
   creditUtilizationAlertPct: numeric('credit_utilization_alert_pct', {
     precision: 5,
     scale: 2,
@@ -370,9 +369,7 @@ export const insurancePolicies = pgTable(
     policyType: insurancePolicyTypeEnum('policy_type').notNull(),
     insurerName: text('insurer_name').notNull(),
     sumInsured: numeric('sum_insured', { precision: 18, scale: 2 }).notNull(),
-    annualPremium: numeric('annual_premium', { precision: 18, scale: 2 })
-      .notNull()
-      .default('0.00'),
+    annualPremium: numeric('annual_premium', { precision: 18, scale: 2 }).notNull().default('0.00'),
     roomRentCap: text('room_rent_cap'),
     copayPct: numeric('copay_pct', { precision: 5, scale: 2 }),
     waitingPeriodMonths: integer('waiting_period_months'),
@@ -388,9 +385,7 @@ export const epfAccounts = pgTable('epf_accounts', {
     .primaryKey()
     .references(() => users.id, { onDelete: 'cascade' }),
   uanNumberMasked: text('uan_number_masked'),
-  currentBalance: numeric('current_balance', { precision: 18, scale: 2 })
-    .notNull()
-    .default('0.00'),
+  currentBalance: numeric('current_balance', { precision: 18, scale: 2 }).notNull().default('0.00'),
   nomineeAdded: boolean('nominee_added').notNull().default(false),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

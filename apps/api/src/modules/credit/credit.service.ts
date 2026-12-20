@@ -188,7 +188,10 @@ export class CreditService {
 
     let totalMinor = 0n;
     for (const row of rows) {
-      if (row.transactionType === TransactionType.EXPENSE || row.transactionType === TransactionType.CREDIT_CARD_PAYMENT) {
+      if (
+        row.transactionType === TransactionType.EXPENSE ||
+        row.transactionType === TransactionType.CREDIT_CARD_PAYMENT
+      ) {
         totalMinor += parseMoneyToMinor(row.amount);
       }
     }

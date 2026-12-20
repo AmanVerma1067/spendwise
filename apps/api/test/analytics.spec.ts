@@ -46,36 +46,32 @@ test('computeMonthlySummary excludes TRANSFER and CREDIT_CARD_PAYMENT from total
 });
 
 test('computeSafeToSpend divides liquid checking across remaining days and excludes collateral', () => {
-  const result = AnalyticsService.computeSafeToSpend(
-    new Date('2026-12-22T08:00:00.000Z'),
-    'INR',
-    [
-      {
-        accountType: AccountType.BANK_CHECKING,
-        wallTag: AccountWallTag.INCOME_BILLS,
-        currentBalance: '15000.00',
-        isArchived: false,
-      },
-      {
-        accountType: AccountType.BANK_SAVINGS,
-        wallTag: AccountWallTag.EMERGENCY_SHIELD,
-        currentBalance: '25000.00',
-        isArchived: false,
-      },
-      {
-        accountType: AccountType.COLLATERAL_FD,
-        wallTag: AccountWallTag.COLLATERAL_LOCKED,
-        currentBalance: '25000.00',
-        isArchived: false,
-      },
-      {
-        accountType: AccountType.CREDIT_CARD_FD_BACKED,
-        wallTag: AccountWallTag.CREDIT_LIABILITY,
-        currentBalance: '-3000.00',
-        isArchived: false,
-      },
-    ],
-  );
+  const result = AnalyticsService.computeSafeToSpend(new Date('2026-12-22T08:00:00.000Z'), 'INR', [
+    {
+      accountType: AccountType.BANK_CHECKING,
+      wallTag: AccountWallTag.INCOME_BILLS,
+      currentBalance: '15000.00',
+      isArchived: false,
+    },
+    {
+      accountType: AccountType.BANK_SAVINGS,
+      wallTag: AccountWallTag.EMERGENCY_SHIELD,
+      currentBalance: '25000.00',
+      isArchived: false,
+    },
+    {
+      accountType: AccountType.COLLATERAL_FD,
+      wallTag: AccountWallTag.COLLATERAL_LOCKED,
+      currentBalance: '25000.00',
+      isArchived: false,
+    },
+    {
+      accountType: AccountType.CREDIT_CARD_FD_BACKED,
+      wallTag: AccountWallTag.CREDIT_LIABILITY,
+      currentBalance: '-3000.00',
+      isArchived: false,
+    },
+  ]);
 
   assert.equal(result.remainingDaysInMonth, 10);
   assert.equal(result.liquidCheckingBalance, '15000.00');
@@ -85,18 +81,14 @@ test('computeSafeToSpend divides liquid checking across remaining days and exclu
 });
 
 test('computeSafeToSpend floors dailySafeToSpend at 0.00 when checking is negative', () => {
-  const result = AnalyticsService.computeSafeToSpend(
-    new Date('2026-12-15T00:00:00.000Z'),
-    'INR',
-    [
-      {
-        accountType: AccountType.BANK_CHECKING,
-        wallTag: AccountWallTag.INCOME_BILLS,
-        currentBalance: '-200.00',
-        isArchived: false,
-      },
-    ],
-  );
+  const result = AnalyticsService.computeSafeToSpend(new Date('2026-12-15T00:00:00.000Z'), 'INR', [
+    {
+      accountType: AccountType.BANK_CHECKING,
+      wallTag: AccountWallTag.INCOME_BILLS,
+      currentBalance: '-200.00',
+      isArchived: false,
+    },
+  ]);
 
   assert.equal(result.dailySafeToSpend, '0.00');
 });

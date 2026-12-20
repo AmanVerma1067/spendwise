@@ -168,7 +168,10 @@ export const CreateInsurancePolicySchema = z.object({
   roomRentCap: z.string().trim().max(80).optional(),
   copayPct: z.number().min(0).max(100).optional(),
   waitingPeriodMonths: z.number().int().min(0).max(60).optional(),
-  renewalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  renewalDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
   nomineeAdded: z.boolean().default(false),
 });
 
@@ -190,13 +193,23 @@ export const CreatePresignedUploadSchema = z.object({
       'image/jpeg',
     ])
     .default('application/pdf'),
-  sizeBytes: z.number().int().min(1).max(20 * 1024 * 1024),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  sizeBytes: z
+    .number()
+    .int()
+    .min(1)
+    .max(20 * 1024 * 1024),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
 });
 
 export const CsvImportRequestSchema = z.object({
   accountId: z.string().uuid(),
-  csvContent: z.string().min(1).max(2 * 1024 * 1024),
+  csvContent: z
+    .string()
+    .min(1)
+    .max(2 * 1024 * 1024),
 });
 
 export const RegisterSchema = z.object({

@@ -1,6 +1,6 @@
 # Phase 1: Core Finance, Deterministic Ledger & Mobile Dashboard
 
-**Goal:** Deliver a usable, cross-device synchronized daily finance tracker answering Questions 1–4 (*How much do I have? How much did I earn/spend? Where is it going? What is coming up?*).
+**Goal:** Deliver a usable, cross-device synchronized daily finance tracker answering Questions 1–4 (_How much do I have? How much did I earn/spend? Where is it going? What is coming up?_).
 
 ---
 
@@ -13,6 +13,7 @@
 - [x] `[Frontend]` `[P0]` Build mobile-first `/login` and `/register` pages with accessible form validation and session token refresh interceptor.
 
 ### Milestone 1.1 Definition of Done & Verification Tests
+
 - **DoD:** Users can register, sign in across two browsers/devices, refresh tokens seamlessly, and revoke sessions.
 - **Verification Tests:**
   - Unit & Supertest: reject weak passwords (`400`), reject invalid credentials (`401`), verify rotated refresh token invalidates previous token (`401`).
@@ -29,6 +30,7 @@
 - [x] `[Frontend]` `[P0]` Build `/accounts` management UI grouped by 3-Account Wall (`INCOME_BILLS`, `EMERGENCY_SHIELD`, `INVESTMENTS`, plus Credit & Collateral).
 
 ### Milestone 1.2 Definition of Done & Verification Tests
+
 - **DoD:** Users can create bank accounts, secured/unsecured credit cards, and FDs; locked collateral FDs are never counted inside Liquid Emergency Cash.
 - **Verification Tests:**
   - Supertest ownership test: User B requesting User A's `accountId` receives `404`.
@@ -47,6 +49,7 @@
 - [x] `[Frontend]` `[P0]` Build `/transactions` cursor-paginated timeline with clear badges distinguishing `TRANSFER` and `CREDIT_CARD_PAYMENT` from `EXPENSE`.
 
 ### Milestone 1.3 Definition of Done & Verification Tests
+
 - **DoD:** Every balance change is atomic, idempotent, and obeys transfer and credit-card settlement invariants.
 - **Verification Tests (Mandatory Accounting Edge Cases):**
   - `TRANSFER` between two owned accounts changes net liquid cash by `0.00` and monthly income/expense by `0.00`.
@@ -65,6 +68,7 @@
 - [x] `[Frontend]` `[P1]` Add Playwright E2E smoke suite running at `375x812` mobile viewport and `1280x800` desktop viewport.
 
 ### Milestone 1.4 Definition of Done & Verification Tests
+
 - **DoD:** Overview page accurately answers Questions 1–4 from live PostgreSQL state and works smoothly on mobile and desktop viewports.
 - **Verification Tests:**
   - Integration test verifying `monthly-summary` excludes `TRANSFER` and `CREDIT_CARD_PAYMENT`.

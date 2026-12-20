@@ -246,7 +246,10 @@ export class StrategyService {
 
     const coveragePct =
       bucket1TargetMinor > 0n
-        ? Math.min(100, Math.round((Number(emergencyCurrentMinor) / Number(bucket1TargetMinor)) * 1000) / 10)
+        ? Math.min(
+            100,
+            Math.round((Number(emergencyCurrentMinor) / Number(bucket1TargetMinor)) * 1000) / 10,
+          )
         : 0;
 
     const bucket1Full = bucket1TargetMinor > 0n && emergencyCurrentMinor >= bucket1TargetMinor;

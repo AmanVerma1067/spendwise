@@ -23,5 +23,6 @@ infrastructure/terraform/
 ```
 
 ## Guardrails
+
 - Remote state (`S3` + state locking) must be configured before applying outside local experiments.
 - Never commit `*.tfstate`, `*.tfvars` containing secrets, or `.terraform/` directories.

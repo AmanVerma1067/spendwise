@@ -1,10 +1,4 @@
-import {
-  ArgumentsHost,
-  Catch,
-  ExceptionFilter,
-  HttpException,
-  HttpStatus,
-} from '@nestjs/common';
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
 import { ApiErrorDetail, ApiErrorResponse } from '@spendwise/shared';
 import { Response } from 'express';
 import { RequestWithId } from '../middleware/request-id.middleware';
@@ -17,9 +11,7 @@ export class HttpExceptionEnvelopeFilter implements ExceptionFilter {
     const request = ctx.getRequest<RequestWithId>();
 
     const status =
-      exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+      exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
 
     let code = 'INTERNAL_SERVER_ERROR';
     let message = 'An unexpected error occurred';
@@ -32,9 +24,10 @@ export class HttpExceptionEnvelopeFilter implements ExceptionFilter {
         code = HttpStatus[status] ?? 'HTTP_ERROR';
       } else if (typeof payload === 'object' && payload !== null) {
         const record = payload as Record<string, unknown>;
-        code = typeof record['error'] === 'string'
-          ? record['error'].toUpperCase().replace(/\s+/g, '_')
-          : (HttpStatus[status] ?? 'HTTP_ERROR');
+        code =
+          typeof record['error'] === 'string'
+            ? record['error'].toUpperCase().replace(/\s+/g, '_')
+            : (HttpStatus[status] ?? 'HTTP_ERROR');
 
         if (Array.isArray(record['message'])) {
           message = 'Validation failed';

@@ -150,7 +150,10 @@ test('StrategyProfileSchema, CreateBucketSchema, and XirrRequestSchema validate 
     SipProjectionRequestSchema.safeParse({ monthlySip: '5000.00', years: 10 }).success,
     true,
   );
-  assert.equal(XirrRequestSchema.safeParse({ cashflows: [{ amount: -100, date: '2026-01-01' }] }).success, false);
+  assert.equal(
+    XirrRequestSchema.safeParse({ cashflows: [{ amount: -100, date: '2026-01-01' }] }).success,
+    false,
+  );
 });
 
 test('CreateRecurringRuleSchema validates EMI and cadence defaults', () => {

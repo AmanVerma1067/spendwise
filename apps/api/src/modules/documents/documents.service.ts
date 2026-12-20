@@ -58,12 +58,7 @@ export class DocumentsService {
       throw new Error('Failed to create document metadata');
     }
 
-    const uploadUrl = createS3PresignedUrl(
-      'PUT',
-      s3Key,
-      this.presignConfig,
-      this.expirySeconds,
-    );
+    const uploadUrl = createS3PresignedUrl('PUT', s3Key, this.presignConfig, this.expirySeconds);
 
     return {
       document: this.toDto(created),

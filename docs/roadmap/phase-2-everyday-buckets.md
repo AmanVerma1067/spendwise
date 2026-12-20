@@ -14,7 +14,8 @@
 - [x] `[Frontend]` `[P0]` Build Strategy Mode onboarding/settings form and `/buckets` interactive 3-Bucket dashboard + Step-Up SIP / Rule of 72 calculator.
 
 ### Milestone 2.1 Definition of Done & Verification Tests
-- **DoD:** Users in *Tight-Margin / Intern Mode* vs. *Full-Time Wealth-Building Mode* receive distinct, accurate liquidity vs. investment guidance with zero hardcoded numbers.
+
+- **DoD:** Users in _Tight-Margin / Intern Mode_ vs. _Full-Time Wealth-Building Mode_ receive distinct, accurate liquidity vs. investment guidance with zero hardcoded numbers.
 - **Verification Tests:**
   - Unit tests for XIRR (irregular cashflows), Rule of 72, and Bucket 1 full-redirect state transition.
   - Edge case test: `TIGHT_MARGIN_INTERN` mode emits liquidity warning if Auto-Sweep FD threshold exceeds available checking buffer.
@@ -29,6 +30,7 @@
 - [x] `[Frontend]` `[P0]` Build Upcoming Obligations panel on Overview + Credit Card & EMI Health cards on `/planning`.
 
 ### Milestone 2.2 Definition of Done & Verification Tests
+
 - **DoD:** Recurring bills materialize idempotently once per due cycle; high utilization (`>=30%`) and high EMI ratios surface deterministic alerts.
 - **Verification Tests:**
   - Worker idempotency test: running recurring job twice for the same `next_due_at` creates only 1 ledger entry.
@@ -46,6 +48,7 @@
 - [x] `[Frontend]` `[P0]` Build `/planning` tabs: Salary & Payslips, India Tax 2026–27 Estimator & Checklist, Insurance & EPF Hygiene, and Nominee Checklist.
 
 ### Milestone 2.3 Definition of Done & Verification Tests
+
 - **DoD:** Tax estimator runs deterministically for arbitrary incomes; conditional bonuses never inflate guaranteed Safe-to-Spend or EMI affordability.
 - **Verification Tests:**
   - Unit tests verifying New vs. Old Regime slab math for Tax Year 2026–27 across boundary incomes.
@@ -61,6 +64,7 @@
 - [x] `[Frontend]` `[P0]` Build Document Vault upload/preview drawer and CSV Import v1 mapping/confirmation flow.
 
 ### Milestone 2.4 Definition of Done & Verification Tests
+
 - **DoD:** Payslips, policies, and statements store privately in MinIO/S3; CSV Import v1 imports valid sample rows without duplicating previously imported transactions.
 - **Verification Tests:**
   - Integration test: User B cannot request a presigned download URL for User A's `documentId` (`404`).

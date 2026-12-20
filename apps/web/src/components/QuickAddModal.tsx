@@ -51,10 +51,7 @@ export function QuickAddModal({ open, onClose }: QuickAddModalProps): React.Reac
     setSignedIn(true);
     setError(null);
 
-    void Promise.all([
-      apiFetch<AccountDto[]>('/accounts'),
-      apiFetch<CategoryDto[]>('/categories'),
-    ])
+    void Promise.all([apiFetch<AccountDto[]>('/accounts'), apiFetch<CategoryDto[]>('/categories')])
       .then(([accs, cats]) => {
         setAccounts(accs);
         setCategories(cats);

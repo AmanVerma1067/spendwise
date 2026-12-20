@@ -3,11 +3,13 @@
 <!-- Describe what this PR changes and link the milestone/issue (e.g., Phase 1 — Milestone 2). -->
 
 ## Track & Scope
+
 - [ ] Track A (Backend / Database / ETL / Workers / DevOps)
 - [ ] Track B (Frontend / PWA / UI / Shared Contracts)
 - [ ] Docs / Architecture only
 
 ## Engineering & Accounting Checklist
+
 - [ ] **Deterministic Accounting Invariants Intact:**
   - [ ] Internal transfers do NOT count as income or expense.
   - [ ] Credit card purchases increase expense + card liability; bill payments settle liability without creating a second expense.

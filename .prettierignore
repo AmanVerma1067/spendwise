@@ -6,4 +6,5 @@ coverage
 .venv
 pnpm-lock.yaml
 data/raw
+apps/api/drizzle
 *.tsbuildinfo

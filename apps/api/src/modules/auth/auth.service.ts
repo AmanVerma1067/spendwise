@@ -1,17 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import {
-  ConflictException,
-  Injectable,
-  Optional,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { ConflictException, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type {
-  AuthSessionResponse,
-  LoginDto,
-  RegisterDto,
-  UserProfileDto,
-} from '@spendwise/shared';
+import type { AuthSessionResponse, LoginDto, RegisterDto, UserProfileDto } from '@spendwise/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import { DatabaseService } from '../../database/database.service';
 import { refreshSessions, users } from '../../database/schema';
@@ -131,7 +121,9 @@ export class AuthService {
         await tx
           .update(refreshSessions)
           .set({ revokedAt: new Date() })
-          .where(and(eq(refreshSessions.userId, session.userId), isNull(refreshSessions.revokedAt)));
+          .where(
+            and(eq(refreshSessions.userId, session.userId), isNull(refreshSessions.revokedAt)),
+          );
         throw new UnauthorizedException('Refresh token has been revoked');
       }
 
@@ -143,11 +135,7 @@ export class AuthService {
         throw new UnauthorizedException('Refresh token has expired');
       }
 
-      const [user] = await tx
-        .select()
-        .from(users)
-        .where(eq(users.id, session.userId))
-        .limit(1);
+      const [user] = await tx.select().from(users).where(eq(users.id, session.userId)).limit(1);
 
       if (!user) {
         throw new UnauthorizedException('Account not found');

@@ -58,10 +58,7 @@ test('ZodValidationPipe rejects weak registration password', () => {
   const pipe = new ZodValidationPipe(RegisterSchema);
   assert.throws(
     () =>
-      pipe.transform(
-        { email: 'a@b.com', displayName: 'Alex', password: 'weak' },
-        { type: 'body' },
-      ),
+      pipe.transform({ email: 'a@b.com', displayName: 'Alex', password: 'weak' }, { type: 'body' }),
     BadRequestException,
   );
 });

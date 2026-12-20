@@ -38,10 +38,12 @@ erDiagram
 ## 2. Core Phase 1 Tables
 
 ### `users` & `refresh_sessions`
+
 - `users`: `id (uuid PK)`, `email (text UNIQUE NOT NULL)`, `display_name (text NOT NULL)`, `password_hash (text NOT NULL)`, `default_currency (char(3) DEFAULT 'INR')`, `created_at`, `updated_at`.
 - `refresh_sessions`: `id (uuid PK)`, `user_id (FK -> users.id ON DELETE CASCADE)`, `token_hash (text NOT NULL)`, `user_agent (text)`, `expires_at (timestamptz NOT NULL)`, `revoked_at (timestamptz)`.
 
 ### `accounts`
+
 - Columns: `id (uuid PK)`, `user_id (FK)`, `name (text NOT NULL)`, `institution_name (text)`, `account_type (enum: AccountType)`, `wall_tag (enum: AccountWallTag)`, `bucket_id (FK nullable -> buckets.id)`, `currency (char(3) NOT NULL)`, `current_balance (NUMERIC(18,2) NOT NULL DEFAULT 0.00)`, `credit_limit (NUMERIC(18,2) nullable)`, `collateral_fd_account_id (uuid nullable self-FK)`, `nominee_added (boolean DEFAULT false)`, `nominee_updated_at (timestamptz)`, `is_archived (boolean DEFAULT false)`, `created_at`, `updated_at`.
 - Constraints:
   - `CHECK (credit_limit IS NULL OR credit_limit > 0)`
@@ -49,10 +51,12 @@ erDiagram
 - Indexes: `(user_id, is_archived)`, `(user_id, wall_tag)`.
 
 ### `categories`
+
 - Columns: `id (uuid PK)`, `user_id (FK)`, `name (text NOT NULL)`, `kind (enum: 'INCOME' | 'EXPENSE')`, `is_essential (boolean DEFAULT false)`, `monthly_budget_limit (NUMERIC(18,2) nullable)`, `icon (text)`, `created_at`.
 - Unique index: `(user_id, LOWER(name), kind)`.
 
 ### `transactions` (Deterministic Ledger)
+
 - Columns: `id (uuid PK)`, `user_id (FK)`, `account_id (FK -> accounts.id)`, `counterparty_account_id (FK nullable -> accounts.id)`, `category_id (FK nullable -> categories.id)`, `merchant_id (FK nullable -> merchant_master.id)`, `transaction_type (enum: TransactionType)`, `amount (NUMERIC(18,2) NOT NULL)`, `currency (char(3) NOT NULL)`, `occurred_at (timestamptz NOT NULL)`, `merchant_raw (text)`, `notes (text)`, `ingestion_batch_id (FK nullable)`, `external_ref_hash (text nullable)`, `created_at`, `updated_at`.
 - Constraints:
   - `CHECK (amount > 0)`
@@ -64,6 +68,7 @@ erDiagram
   - Partial unique index `(user_id, account_id, external_ref_hash) WHERE external_ref_hash IS NOT NULL` — prevents duplicate CSV imports.
 
 ### `idempotency_keys`
+
 - Columns: `id (uuid PK)`, `user_id (FK)`, `idempotency_key (text NOT NULL)`, `request_method (text NOT NULL)`, `request_path (text NOT NULL)`, `request_hash (text NOT NULL)`, `response_status (int NOT NULL)`, `response_body (jsonb NOT NULL)`, `created_at`, `expires_at`.
 - Unique index: `(user_id, idempotency_key)`.
 
@@ -93,6 +98,7 @@ erDiagram
 ## 5. Transaction Locking & Concurrency Rules
 
 Whenever `POST /api/v1/transactions`, `PATCH`, `DELETE`, or statement curation mutates balances:
+
 1. Open a PostgreSQL transaction (`db.transaction(...)`).
 2. Check `idempotency_keys` for `(user_id, idempotency_key)` first.
 3. Lock affected account row(s) in deterministic UUID ascending order using `SELECT ... FROM accounts WHERE id IN (...) AND user_id = $1 ORDER BY id ASC FOR UPDATE` (prevents deadlocks during concurrent transfers!).
