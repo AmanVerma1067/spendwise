@@ -19,9 +19,7 @@ async function bootstrapWorkers(): Promise<void> {
     (queueName) => new Queue(queueName, { connection }),
   );
 
-  console.log(
-    `[spendwise-workers] Registered queues: ${Object.values(QUEUE_NAMES).join(', ')}`,
-  );
+  console.log(`[spendwise-workers] Registered queues: ${Object.values(QUEUE_NAMES).join(', ')}`);
 
   const shutdown = async (): Promise<void> => {
     await Promise.all(queues.map((queue) => queue.close()));

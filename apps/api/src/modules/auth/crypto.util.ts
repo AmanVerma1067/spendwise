@@ -95,7 +95,9 @@ export function verifyJwt(token: string, secret: string): JwtPayload | null {
   }
 
   try {
-    const parsed = JSON.parse(Buffer.from(payloadEncoded, 'base64url').toString('utf8')) as JwtPayload;
+    const parsed = JSON.parse(
+      Buffer.from(payloadEncoded, 'base64url').toString('utf8'),
+    ) as JwtPayload;
     const now = Math.floor(Date.now() / 1000);
     if (typeof parsed.exp !== 'number' || parsed.exp <= now || typeof parsed.sub !== 'string') {
       return null;

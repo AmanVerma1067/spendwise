@@ -213,8 +213,7 @@ export class AnalyticsService {
     const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     const remainingDaysInMonth = Math.max(1, daysInMonth - todayDay + 1);
 
-    const dailyMinor =
-      checkingMinor > 0n ? checkingMinor / BigInt(remainingDaysInMonth) : 0n;
+    const dailyMinor = checkingMinor > 0n ? checkingMinor / BigInt(remainingDaysInMonth) : 0n;
 
     return {
       currency,

@@ -68,9 +68,7 @@ export default function TransactionsPage(): React.ReactElement {
       if (typeFilter) params.set('transactionType', typeFilter);
       if (cursor) params.set('cursor', cursor);
 
-      const page = await apiFetch<CursorPage<TransactionDto>>(
-        `/transactions?${params.toString()}`,
-      );
+      const page = await apiFetch<CursorPage<TransactionDto>>(`/transactions?${params.toString()}`);
       return page;
     },
     [accountFilter, typeFilter],
@@ -220,7 +218,9 @@ export default function TransactionsPage(): React.ReactElement {
                       <p className="text-sm font-medium truncate">
                         {tx.merchantRaw ||
                           categoryName ||
-                          (counterpartyName ? `${primaryName} -> ${counterpartyName}` : primaryName)}
+                          (counterpartyName
+                            ? `${primaryName} -> ${counterpartyName}`
+                            : primaryName)}
                       </p>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}

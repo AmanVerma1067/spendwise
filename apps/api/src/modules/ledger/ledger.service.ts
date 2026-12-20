@@ -44,9 +44,7 @@ export class LedgerService {
 
     const sortedAccountIds = Array.from(
       new Set(
-        dto.counterpartyAccountId
-          ? [dto.accountId, dto.counterpartyAccountId]
-          : [dto.accountId],
+        dto.counterpartyAccountId ? [dto.accountId, dto.counterpartyAccountId] : [dto.accountId],
       ),
     ).sort();
 

@@ -27,7 +27,9 @@ export class StrategyController {
   constructor(private readonly strategyService: StrategyService) {}
 
   @Put('profile')
-  @ApiOperation({ summary: 'Configure Life-Stage Mode, survival baseline, and 3-Bucket thresholds' })
+  @ApiOperation({
+    summary: 'Configure Life-Stage Mode, survival baseline, and 3-Bucket thresholds',
+  })
   async upsertProfile(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(StrategyProfileSchema)) dto: StrategyProfileDto,
@@ -36,7 +38,9 @@ export class StrategyController {
   }
 
   @Get('overview')
-  @ApiOperation({ summary: 'Evaluate 3-Bucket progress, Auto-Sweep warnings, and inflation guardrails' })
+  @ApiOperation({
+    summary: 'Evaluate 3-Bucket progress, Auto-Sweep warnings, and inflation guardrails',
+  })
   async getOverview(
     @CurrentUser() user: AuthenticatedUser,
     @Query('currentPe') currentPe?: string,

@@ -163,7 +163,10 @@ export class CsvImportService {
       const rowNumber = i + 1;
 
       const rawDate = cols[idxDate] ?? '';
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate) || Number.isNaN(Date.parse(`${rawDate}T00:00:00Z`))) {
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(rawDate) ||
+        Number.isNaN(Date.parse(`${rawDate}T00:00:00Z`))
+      ) {
         rejectedRows.push({
           rowNumber,
           rawRow: rawLine,

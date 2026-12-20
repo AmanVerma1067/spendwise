@@ -52,7 +52,10 @@ export class IndiaTax2026_27Service {
 
   static computeOldRegimeTax(grossAnnualIncome: number, extraDeductions: number): number {
     const standardDeduction = 50_000;
-    const taxable = Math.max(0, grossAnnualIncome - standardDeduction - Math.max(0, extraDeductions));
+    const taxable = Math.max(
+      0,
+      grossAnnualIncome - standardDeduction - Math.max(0, extraDeductions),
+    );
 
     const slabs: Array<{ upTo: number; rate: number }> = [
       { upTo: 250_000, rate: 0 },

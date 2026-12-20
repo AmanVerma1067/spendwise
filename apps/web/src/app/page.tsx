@@ -99,8 +99,8 @@ export default function HomePage(): React.ReactElement {
             SpendWise — Cross-Device Synced Ledger
           </h1>
           <p className="mt-2 text-sm text-[var(--text-muted)] max-w-2xl">
-            Track your liquid cash, credit-card settlements, monthly cashflow, and 3-Bucket
-            progress from any mobile or desktop browser.
+            Track your liquid cash, credit-card settlements, monthly cashflow, and 3-Bucket progress
+            from any mobile or desktop browser.
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
             <Link

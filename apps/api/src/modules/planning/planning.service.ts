@@ -163,7 +163,8 @@ export class PlanningService {
       userId,
       uanNumberMasked: dto.uanNumberMasked ?? null,
       currentBalance: balance,
-      transferReminderNote: 'Lifelong UAN rule: always transfer EPF on job change — never withdraw.',
+      transferReminderNote:
+        'Lifelong UAN rule: always transfer EPF on job change — never withdraw.',
       nomineeAdded: dto.nomineeAdded,
     };
   }

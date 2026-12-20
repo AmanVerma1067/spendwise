@@ -50,7 +50,9 @@ export class AccountsController {
   }
 
   @Get('summary')
-  @ApiOperation({ summary: 'Deterministic summary of liquid cash, locked collateral, and net worth' })
+  @ApiOperation({
+    summary: 'Deterministic summary of liquid cash, locked collateral, and net worth',
+  })
   async getSummary(@CurrentUser() user: AuthenticatedUser): Promise<AccountSummaryDto> {
     return this.accountsService.getSummary(user.id);
   }

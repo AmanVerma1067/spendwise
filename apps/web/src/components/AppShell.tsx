@@ -194,9 +194,7 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
                 <Link
                   href={href}
                   className={`flex flex-col items-center justify-center py-2.5 text-[11px] font-medium ${
-                    active
-                      ? 'text-teal-700 dark:text-teal-400'
-                      : 'text-[var(--text-muted)]'
+                    active ? 'text-teal-700 dark:text-teal-400' : 'text-[var(--text-muted)]'
                   }`}
                 >
                   <Icon className="h-5 w-5 mb-1" aria-hidden="true" />

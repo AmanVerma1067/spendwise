@@ -41,6 +41,7 @@ Thank you for building **SpendWise**. To keep two collaborators shipping quickly
 ## 3. Code Quality & Tooling
 
 Before opening a PR, run locally:
+
 ```bash
 pnpm format:check
 pnpm lint
@@ -50,6 +51,7 @@ pnpm build
 ```
 
 For `services/ai`:
+
 ```bash
 cd services/ai
 python3 -m venv .venv && source .venv/bin/activate

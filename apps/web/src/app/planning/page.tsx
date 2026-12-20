@@ -138,7 +138,9 @@ export default function PlanningPage(): React.ReactElement {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Credit Hygiene, Salary, Tax & Protection</h1>
+        <h1 className="text-2xl font-bold tracking-tight">
+          Credit Hygiene, Salary, Tax & Protection
+        </h1>
         <p className="text-sm text-[var(--text-muted)]">
           Monitors &lt;30% card utilization, EMI affordability, India Tax 2026–27 estimates, and
           nominee hygiene.
@@ -250,116 +252,115 @@ export default function PlanningPage(): React.ReactElement {
 
       {/* Recurring Bills & EMIs */}
       {activeTab === 'credit' && (
-      <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5">
-        <h2 className="text-base font-semibold">Recurring Bills, Subscriptions & EMIs</h2>
+        <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5">
+          <h2 className="text-base font-semibold">Recurring Bills, Subscriptions & EMIs</h2>
 
-        <form onSubmit={handleCreateRule} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <input
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Title (e.g. Rent, Fiber, Loan EMI)"
-            className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-transparent px-3 py-2 text-sm"
-          />
-          <select
-            aria-label="Account"
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-            className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-3 py-2 text-sm"
+          <form
+            onSubmit={handleCreateRule}
+            className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
           >
-            {accounts.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Entry type"
-            value={transactionType}
-            onChange={(e) => setTransactionType(e.target.value as TransactionType)}
-            className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-3 py-2 text-sm"
-          >
-            <option value={TransactionType.EXPENSE}>Expense / Bill</option>
-            <option value={TransactionType.INCOME}>Recurring Income</option>
-          </select>
-          <input
-            required
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="Amount (e.g. 1200.00)"
-            className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-transparent px-3 py-2 text-sm font-mono"
-          />
-          <select
-            aria-label="Cadence"
-            value={cadence}
-            onChange={(e) => setCadence(e.target.value as RecurringCadence)}
-            className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-3 py-2 text-sm"
-          >
-            <option value={RecurringCadence.MONTHLY}>Monthly</option>
-            <option value={RecurringCadence.QUARTERLY}>Quarterly</option>
-            <option value={RecurringCadence.YEARLY}>Yearly</option>
-          </select>
-          <input
-            required
-            type="date"
-            aria-label="Next due date"
-            value={nextDueDate}
-            onChange={(e) => setNextDueDate(e.target.value)}
-            className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-transparent px-3 py-2 text-sm"
-          />
-
-          <label className="flex items-center gap-2 text-sm cursor-pointer sm:col-span-2">
             <input
-              type="checkbox"
-              checked={isEmi}
-              onChange={(e) => setIsEmi(e.target.checked)}
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Title (e.g. Rent, Fiber, Loan EMI)"
+              className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-transparent px-3 py-2 text-sm"
             />
-            <span>Count as EMI toward EMI ceiling</span>
-          </label>
+            <select
+              aria-label="Account"
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-3 py-2 text-sm"
+            >
+              {accounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Entry type"
+              value={transactionType}
+              onChange={(e) => setTransactionType(e.target.value as TransactionType)}
+              className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-3 py-2 text-sm"
+            >
+              <option value={TransactionType.EXPENSE}>Expense / Bill</option>
+              <option value={TransactionType.INCOME}>Recurring Income</option>
+            </select>
+            <input
+              required
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="Amount (e.g. 1200.00)"
+              className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-transparent px-3 py-2 text-sm font-mono"
+            />
+            <select
+              aria-label="Cadence"
+              value={cadence}
+              onChange={(e) => setCadence(e.target.value as RecurringCadence)}
+              className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-[var(--surface-card)] px-3 py-2 text-sm"
+            >
+              <option value={RecurringCadence.MONTHLY}>Monthly</option>
+              <option value={RecurringCadence.QUARTERLY}>Quarterly</option>
+              <option value={RecurringCadence.YEARLY}>Yearly</option>
+            </select>
+            <input
+              required
+              type="date"
+              aria-label="Next due date"
+              value={nextDueDate}
+              onChange={(e) => setNextDueDate(e.target.value)}
+              className="min-h-[44px] rounded-xl border border-[var(--surface-border)] bg-transparent px-3 py-2 text-sm"
+            />
 
-          <button
-            type="submit"
-            disabled={saving || accounts.length === 0}
-            className="min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold px-4 py-2 cursor-pointer"
-          >
-            {saving ? 'Adding...' : 'Add Schedule'}
-          </button>
-        </form>
+            <label className="flex items-center gap-2 text-sm cursor-pointer sm:col-span-2">
+              <input type="checkbox" checked={isEmi} onChange={(e) => setIsEmi(e.target.checked)} />
+              <span>Count as EMI toward EMI ceiling</span>
+            </label>
 
-        {rules.length > 0 && (
-          <ul className="mt-5 divide-y divide-[var(--surface-border)] text-sm">
-            {rules.map((r) => (
-              <li key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="font-medium">
-                    {r.title}{' '}
-                    {r.isEmi && (
-                      <span className="ml-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                        EMI
-                      </span>
-                    )}
-                  </p>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    {r.cadence} · Next due: {new Date(r.nextDueAt).toLocaleDateString()}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono font-semibold">
-                    {r.currency} {r.amount}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteRule(r.id)}
-                    className="text-xs text-rose-600 dark:text-rose-400 cursor-pointer"
-                  >
-                    Remove
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+            <button
+              type="submit"
+              disabled={saving || accounts.length === 0}
+              className="min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-sm font-semibold px-4 py-2 cursor-pointer"
+            >
+              {saving ? 'Adding...' : 'Add Schedule'}
+            </button>
+          </form>
+
+          {rules.length > 0 && (
+            <ul className="mt-5 divide-y divide-[var(--surface-border)] text-sm">
+              {rules.map((r) => (
+                <li key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-medium">
+                      {r.title}{' '}
+                      {r.isEmi && (
+                        <span className="ml-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                          EMI
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {r.cadence} · Next due: {new Date(r.nextDueAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono font-semibold">
+                      {r.currency} {r.amount}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteRule(r.id)}
+                      className="text-xs text-rose-600 dark:text-rose-400 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
     </div>
   );
