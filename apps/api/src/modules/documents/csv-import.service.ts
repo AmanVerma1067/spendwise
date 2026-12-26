@@ -6,7 +6,7 @@ import {
   type CsvImportRejectedRowDto,
   TransactionType,
 } from '@spendwise/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import { DatabaseService } from '../../database/database.service';
 import { accounts, transactions } from '../../database/schema';
@@ -43,11 +43,17 @@ export class CsvImportService {
     const existingSet = new Set(
       existing.map((e) => e.externalRefHash).filter((v): v is string => Boolean(v)),
     );
+    const seenInFile = new Set<string>();
 
-    const updatedValid = parsed.validRows.map((row) => ({
-      ...row,
-      isDuplicate: existingSet.has(row.externalRefHash),
-    }));
+    const updatedValid = parsed.validRows.map((row) => {
+      const isDuplicate =
+        existingSet.has(row.externalRefHash) || seenInFile.has(row.externalRefHash);
+      seenInFile.add(row.externalRefHash);
+      return {
+        ...row,
+        isDuplicate,
+      };
+    });
 
     return {
       accountId,
@@ -66,14 +72,6 @@ export class CsvImportService {
     const preview = await this.previewCsv(userId, accountId, csvContent);
     const toImport = preview.validRows.filter((row) => !row.isDuplicate);
 
-    if (toImport.length === 0) {
-      return {
-        importedCount: 0,
-        skippedDuplicateCount: preview.duplicateCount,
-        rejectedCount: preview.rejectedRows.length,
-      };
-    }
-
     return this.databaseService.db.transaction(async (tx) => {
       const [acc] = await tx
         .select()
@@ -86,13 +84,21 @@ export class CsvImportService {
         throw new NotFoundException('Account not found');
       }
 
-      let balanceMinor = parseMoneyToMinor(acc.currentBalance);
-      for (const row of toImport) {
-        const amtMinor = parseMoneyToMinor(row.amount);
-        balanceMinor += row.transactionType === TransactionType.INCOME ? amtMinor : -amtMinor;
+      if (acc.isArchived) {
+        throw new BadRequestException(`Account "${acc.name}" is archived`);
       }
 
-      await tx
+      if (toImport.length === 0) {
+        return {
+          importedCount: 0,
+          skippedDuplicateCount: preview.duplicateCount,
+          rejectedCount: preview.rejectedRows.length,
+        };
+      }
+
+      // Target the partial unique index transactions_external_ref_uidx explicitly so
+      // unrelated constraint errors still fail loudly and roll back the entire batch.
+      const acceptedRows = await tx
         .insert(transactions)
         .values(
           toImport.map((row) => ({
@@ -107,16 +113,34 @@ export class CsvImportService {
             externalRefHash: row.externalRefHash,
           })),
         )
-        .onConflictDoNothing();
+        .onConflictDoNothing({
+          target: [transactions.userId, transactions.accountId, transactions.externalRefHash],
+          where: sql`${transactions.externalRefHash} IS NOT NULL`,
+        })
+        .returning({
+          amount: transactions.amount,
+          transactionType: transactions.transactionType,
+        });
 
-      await tx
-        .update(accounts)
-        .set({ currentBalance: formatMinorToMoney(balanceMinor), updatedAt: new Date() })
-        .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)));
+      // Derive balance deltas strictly from rows PostgreSQL actually inserted.
+      let balanceDeltaMinor = 0n;
+      for (const row of acceptedRows) {
+        const amtMinor = parseMoneyToMinor(row.amount);
+        balanceDeltaMinor += row.transactionType === TransactionType.INCOME ? amtMinor : -amtMinor;
+      }
 
+      if (acceptedRows.length > 0 && balanceDeltaMinor !== 0n) {
+        const nextBalanceMinor = parseMoneyToMinor(acc.currentBalance) + balanceDeltaMinor;
+        await tx
+          .update(accounts)
+          .set({ currentBalance: formatMinorToMoney(nextBalanceMinor), updatedAt: new Date() })
+          .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)));
+      }
+
+      const conflictSkippedCount = toImport.length - acceptedRows.length;
       return {
-        importedCount: toImport.length,
-        skippedDuplicateCount: preview.duplicateCount,
+        importedCount: acceptedRows.length,
+        skippedDuplicateCount: preview.duplicateCount + conflictSkippedCount,
         rejectedCount: preview.rejectedRows.length,
       };
     });

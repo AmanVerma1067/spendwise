@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { CsvImportService } from '../../src/modules/documents/csv-import.service';
 import {
@@ -337,5 +338,158 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
       mismatches.push(`finalState.balance expected "90.00", got "${finalState.balance}"`);
 
     assert.equal(mismatches.length, 0, `${mismatches.join('; ')} | ${diag}`);
+  });
+
+  it('handles overlapping files, mixed income/expense, rejected rows, and exact cents', async () => {
+    const { userId, accountId } = await seedOwnerAndCheckingAccount('100.00');
+    const databaseService = createIsolatedDatabaseService(
+      testDbUrl,
+      `sw_csv_ovlp_${randomUUID().slice(0, 8)}`,
+    );
+    const csvImportService = new CsvImportService(databaseService);
+
+    try {
+      const file1 = [
+        'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+        '2026-11-01,Coffee,R1,10.01,,INR',
+        '2026-11-02,Refund,R2,,5.02,INR',
+        'BAD_DATE,Malformed,R_BAD,abc,,INR',
+      ].join('\n');
+      const r1 = await csvImportService.commitCsv(userId, accountId, file1);
+      const s1 = await readLedgerState(observerPool, userId, accountId);
+      assert.deepEqual(r1, { importedCount: 2, skippedDuplicateCount: 0, rejectedCount: 1 });
+      assert.equal(s1.rowCount, 2);
+      assert.equal(s1.balance, '95.01');
+
+      const file2 = [
+        'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+        '2026-11-02,Refund,R2,,5.02,INR',
+        '2026-11-03,ExactBig,R3,0.01,,INR',
+      ].join('\n');
+      const r2 = await csvImportService.commitCsv(userId, accountId, file2);
+      const s2 = await readLedgerState(observerPool, userId, accountId);
+      assert.deepEqual(r2, { importedCount: 1, skippedDuplicateCount: 1, rejectedCount: 0 });
+      assert.equal(s2.rowCount, 3);
+      assert.equal(s2.balance, '95.00');
+
+      const beforeNoop = await observerPool.query<{ updated_at: string }>(
+        `SELECT updated_at::text AS updated_at FROM accounts WHERE id = $1`,
+        [accountId],
+      );
+      const r3 = await csvImportService.commitCsv(userId, accountId, file2);
+      const afterNoop = await observerPool.query<{ updated_at: string }>(
+        `SELECT updated_at::text AS updated_at FROM accounts WHERE id = $1`,
+        [accountId],
+      );
+      assert.deepEqual(r3, { importedCount: 0, skippedDuplicateCount: 2, rejectedCount: 0 });
+      assert.equal(afterNoop.rows[0]!.updated_at, beforeNoop.rows[0]!.updated_at);
+    } finally {
+      await databaseService.onModuleDestroy();
+    }
+  });
+
+  it('rejects archived accounts and foreign users without writing rows or altering balances', async () => {
+    const owner = await seedOwnerAndCheckingAccount('100.00');
+    const foreign = await seedOwnerAndCheckingAccount('50.00');
+    await observerPool.query(`UPDATE accounts SET is_archived = true WHERE id = $1`, [
+      owner.accountId,
+    ]);
+
+    const databaseService = createIsolatedDatabaseService(
+      testDbUrl,
+      `sw_csv_auth_${randomUUID().slice(0, 8)}`,
+    );
+    const csvImportService = new CsvImportService(databaseService);
+
+    try {
+      await assert.rejects(
+        () => csvImportService.commitCsv(owner.userId, owner.accountId, SINGLE_ROW_CSV),
+        BadRequestException,
+      );
+      await assert.rejects(
+        () => csvImportService.commitCsv(foreign.userId, owner.accountId, SINGLE_ROW_CSV),
+        NotFoundException,
+      );
+      const ownerState = await readLedgerState(observerPool, owner.userId, owner.accountId);
+      assert.equal(ownerState.rowCount, 0);
+      assert.equal(ownerState.balance, '100.00');
+    } finally {
+      await databaseService.onModuleDestroy();
+    }
+  });
+
+  it('keeps independent tenants isolated when uploading identical CSV content', async () => {
+    const tenantA = await seedOwnerAndCheckingAccount('100.00');
+    const tenantB = await seedOwnerAndCheckingAccount('200.00');
+    const databaseService = createIsolatedDatabaseService(
+      testDbUrl,
+      `sw_csv_ten_${randomUUID().slice(0, 8)}`,
+    );
+    const csvImportService = new CsvImportService(databaseService);
+
+    try {
+      const resA = await csvImportService.commitCsv(
+        tenantA.userId,
+        tenantA.accountId,
+        SINGLE_ROW_CSV,
+      );
+      const resB = await csvImportService.commitCsv(
+        tenantB.userId,
+        tenantB.accountId,
+        SINGLE_ROW_CSV,
+      );
+      assert.equal(resA.importedCount, 1);
+      assert.equal(resB.importedCount, 1);
+      assert.equal(
+        (await readLedgerState(observerPool, tenantA.userId, tenantA.accountId)).balance,
+        '90.00',
+      );
+      assert.equal(
+        (await readLedgerState(observerPool, tenantB.userId, tenantB.accountId)).balance,
+        '190.00',
+      );
+    } finally {
+      await databaseService.onModuleDestroy();
+    }
+  });
+
+  it('rolls back inserted rows atomically if balance update fails after insert', async () => {
+    const { userId, accountId } = await seedOwnerAndCheckingAccount('100.00');
+    const databaseService = createIsolatedDatabaseService(
+      testDbUrl,
+      `sw_csv_rb_${randomUUID().slice(0, 8)}`,
+    );
+
+    const originalTx = databaseService.db.transaction.bind(databaseService.db);
+    (databaseService.db as { transaction: typeof databaseService.db.transaction }).transaction =
+      (async (
+        callback: Parameters<typeof originalTx>[0],
+        config?: Parameters<typeof originalTx>[1],
+      ) => {
+        return originalTx(async (tx) => {
+          const originalUpdate = tx.update.bind(tx);
+          (tx as { update: typeof tx.update }).update = (() => {
+            throw new Error('simulated failure after insert');
+          }) as typeof tx.update;
+          try {
+            return await callback(tx);
+          } finally {
+            (tx as { update: typeof tx.update }).update = originalUpdate;
+          }
+        }, config);
+      }) as typeof databaseService.db.transaction;
+
+    const csvImportService = new CsvImportService(databaseService);
+    try {
+      await assert.rejects(
+        () => csvImportService.commitCsv(userId, accountId, SINGLE_ROW_CSV),
+        /simulated failure after insert/,
+      );
+      const state = await readLedgerState(observerPool, userId, accountId);
+      assert.equal(state.rowCount, 0);
+      assert.equal(state.balance, '100.00');
+    } finally {
+      await databaseService.onModuleDestroy();
+    }
   });
 });
