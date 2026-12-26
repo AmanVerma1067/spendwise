@@ -22,6 +22,20 @@ export const PositiveDecimalMoneyStringSchema = z
   .regex(/^\d+(\.\d{1,2})?$/, 'Must be a positive decimal monetary amount with up to 2 decimals')
   .refine((val) => Number(val) > 0, 'Amount must be greater than zero');
 
+export const IsoCalendarDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD')
+  .refine((raw) => {
+    const [y, m, d] = raw.split('-').map(Number);
+    if (!y || !m || !d) return false;
+    const candidate = new Date(Date.UTC(y, m - 1, d));
+    return (
+      candidate.getUTCFullYear() === y &&
+      candidate.getUTCMonth() === m - 1 &&
+      candidate.getUTCDate() === d
+    );
+  }, 'Date must be a valid calendar date');
+
 export const CreateAccountSchema = z.object({
   name: z.string().trim().min(1).max(120),
   institutionName: z.string().trim().max(120).optional(),
@@ -97,10 +111,7 @@ export const CreateBucketSchema = z.object({
   bucketType: z.nativeEnum(BucketType),
   name: z.string().trim().min(1).max(120),
   targetAmount: PositiveDecimalMoneyStringSchema,
-  targetDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Target date must be YYYY-MM-DD')
-    .optional(),
+  targetDate: IsoCalendarDateSchema.optional(),
 });
 
 export const SipProjectionRequestSchema = z.object({
@@ -115,7 +126,7 @@ export const XirrRequestSchema = z.object({
     .array(
       z.object({
         amount: z.number().refine((v) => v !== 0, 'Cashflow amount cannot be zero'),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+        date: IsoCalendarDateSchema,
       }),
     )
     .min(2),
@@ -135,7 +146,7 @@ export const CreateRecurringRuleSchema = z.object({
 });
 
 export const CreateSalaryRecordSchema = z.object({
-  payMonth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pay month must be YYYY-MM-DD'),
+  payMonth: IsoCalendarDateSchema,
   grossPay: PositiveDecimalMoneyStringSchema,
   basicPay: DecimalMoneyStringSchema.default('0.00'),
   allowances: DecimalMoneyStringSchema.default('0.00'),
@@ -168,10 +179,7 @@ export const CreateInsurancePolicySchema = z.object({
   roomRentCap: z.string().trim().max(80).optional(),
   copayPct: z.number().min(0).max(100).optional(),
   waitingPeriodMonths: z.number().int().min(0).max(60).optional(),
-  renewalDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
+  renewalDate: IsoCalendarDateSchema.optional(),
   nomineeAdded: z.boolean().default(false),
 });
 

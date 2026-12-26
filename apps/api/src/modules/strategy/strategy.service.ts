@@ -15,7 +15,7 @@ import {
   type XirrRequestDto,
   type XirrResponseDto,
 } from '@spendwise/shared';
-import { and, asc, eq, gte } from 'drizzle-orm';
+import { and, asc, eq, gte, lte } from 'drizzle-orm';
 import {
   isInvestmentAccount,
   isLiquidCheckingAccount,
@@ -112,7 +112,8 @@ export class StrategyService {
   }
 
   async getOverview(userId: string, currentPe?: number): Promise<StrategyOverviewDto> {
-    const fourMonthsAgo = new Date();
+    const now = new Date();
+    const fourMonthsAgo = new Date(now.getTime());
     fourMonthsAgo.setUTCMonth(fourMonthsAgo.getUTCMonth() - 4);
 
     const [[profile], [userRow], accountRows, bucketRows, incomeRows] = await Promise.all([
@@ -152,6 +153,7 @@ export class StrategyService {
             eq(transactions.userId, userId),
             eq(transactions.transactionType, TransactionType.INCOME),
             gte(transactions.occurredAt, fourMonthsAgo),
+            lte(transactions.occurredAt, now),
           ),
         ),
     ]);
@@ -403,7 +405,17 @@ export class StrategyService {
       );
     }
 
+    if (sorted.some((c) => !Number.isFinite(c.amount) || Number.isNaN(c.timeMs))) {
+      throw new BadRequestException('XIRR cashflows must contain finite amounts and valid dates');
+    }
+
     const t0 = sorted[0]!.timeMs;
+    const tLast = sorted[sorted.length - 1]!.timeMs;
+    if (tLast <= t0) {
+      throw new BadRequestException(
+        'XIRR is indeterminate when all cashflows occur on the same date',
+      );
+    }
     const yearFractions = sorted.map((c) => (c.timeMs - t0) / (365 * 24 * 60 * 60 * 1000));
 
     const npv = (rate: number): number =>
