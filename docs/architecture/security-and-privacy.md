@@ -6,7 +6,7 @@ SpendWise handles sensitive personal financial records across multiple users. Se
 
 ## 1. Authentication & Session Management
 
-- **Password Hashing:** `Argon2id` (preferred via `@node-rs/argon2`) with per-user cryptographically random salts; minimum password policy enforced via Zod/class-validator.
+- **Password Hashing:** Current implementation uses salted Node `crypto.scrypt` (`64`-byte derived key, 16-byte random salt, constant-time `timingSafeEqual` verification) in `apps/api/src/modules/auth/crypto.util.ts`. Migration to versioned `Argon2id` (preserving legacy `scrypt` verification with login-time upgrade) is tracked as a follow-up item before public launch.
 - **Token Architecture:**
   - Short-lived **Access JWT** (`15m`, signed with `JWT_SECRET`, passed via `Authorization: Bearer <token>` or secure HttpOnly cookie).
   - Rotating **Refresh Token** (`7d`, signed with distinct `JWT_REFRESH_SECRET`, stored hashed in PostgreSQL `refresh_sessions` table so sessions can be revoked per device).

@@ -14,6 +14,7 @@ import { after, before, describe, it } from 'node:test';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { TransactionType } from '@spendwise/shared';
 import type { Pool } from 'pg';
+import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
 import { CsvImportService } from '../../src/modules/documents/csv-import.service';
 import {
   attachRejectionGuard,
@@ -559,6 +560,12 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
         [userId],
       );
       assert.equal(expenseSum.rows[0]!.total, '3680.50');
+
+      const analytics = new AnalyticsService(dbSvc);
+      const summary = await analytics.getMonthlySummary(userId, '2026-11');
+      assert.equal(summary.totalIncome, '65000.00');
+      assert.equal(summary.totalExpense, '3680.50');
+      assert.equal(summary.netSavings, '61319.50');
 
       const accRows = await observerPool.query<{ name: string; current_balance: string }>(
         `SELECT name, current_balance::text AS current_balance

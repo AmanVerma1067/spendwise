@@ -5,7 +5,7 @@ import {
   type SafeToSpendDto,
   TransactionType,
 } from '@spendwise/shared';
-import { and, eq, gte, lt, lte } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import {
   isCreditCardAccount,
   isLiquidCheckingAccount,
@@ -48,26 +48,37 @@ export class AnalyticsService {
     const start = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
     const end = new Date(Date.UTC(year, monthIndex + 1, 1, 0, 0, 0, 0));
 
-    const [[userRow], txRows, catRows] = await Promise.all([
-      this.databaseService.db
-        .select({ defaultCurrency: users.defaultCurrency })
-        .from(users)
-        .where(eq(users.id, userId))
-        .limit(1),
+    const [userRow] = await this.databaseService.db
+      .select({ defaultCurrency: users.defaultCurrency })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    const reportingCurrency = userRow?.defaultCurrency.trim() ?? 'INR';
+
+    const [groupedRows, catRows] = await Promise.all([
+      // SQL GROUP BY returns one row per (transaction_type, category_id) instead of transferring
+      // every individual transaction over the wire; keeps currency strictly filtered.
       this.databaseService.db
         .select({
           transactionType: transactions.transactionType,
-          amount: transactions.amount,
+          amount: sql<string>`COALESCE(SUM(${transactions.amount}), 0)::numeric(18,2)::text`,
           categoryId: transactions.categoryId,
         })
         .from(transactions)
         .where(
           and(
             eq(transactions.userId, userId),
+            eq(transactions.currency, reportingCurrency),
+            inArray(transactions.transactionType, [
+              TransactionType.INCOME,
+              TransactionType.EXPENSE,
+            ]),
             gte(transactions.occurredAt, start),
             lt(transactions.occurredAt, end),
           ),
-        ),
+        )
+        .groupBy(transactions.transactionType, transactions.categoryId),
       this.databaseService.db
         .select({
           id: categories.id,
@@ -81,8 +92,8 @@ export class AnalyticsService {
 
     return AnalyticsService.computeMonthlySummary(
       targetMonth,
-      userRow?.defaultCurrency.trim() ?? 'INR',
-      txRows,
+      reportingCurrency,
+      groupedRows,
       catRows,
     );
   }

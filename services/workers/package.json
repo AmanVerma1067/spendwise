@@ -9,7 +9,7 @@
     "start": "node dist/index.js",
     "lint": "tsc --noEmit -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test dist/queues.test.js || true"
+    "test": "tsc -p tsconfig.json && node --test dist/queues.test.js"
   },
   "dependencies": {
     "@spendwise/shared": "workspace:*",

@@ -2,6 +2,7 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from
 import { ApiErrorDetail, ApiErrorResponse } from '@spendwise/shared';
 import { Response } from 'express';
 import { RequestWithId } from '../middleware/request-id.middleware';
+import { mapPgErrorToHttp } from '../utils/pg-error.util';
 
 @Catch()
 export class HttpExceptionEnvelopeFilter implements ExceptionFilter {
@@ -10,11 +11,14 @@ export class HttpExceptionEnvelopeFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<RequestWithId>();
 
+    const pgMapped = exception instanceof HttpException ? null : mapPgErrorToHttp(exception);
     const status =
-      exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
+      exception instanceof HttpException
+        ? exception.getStatus()
+        : (pgMapped?.status ?? HttpStatus.INTERNAL_SERVER_ERROR);
 
-    let code = 'INTERNAL_SERVER_ERROR';
-    let message = 'An unexpected error occurred';
+    let code = pgMapped?.code ?? 'INTERNAL_SERVER_ERROR';
+    let message = pgMapped?.message ?? 'An unexpected error occurred';
     let details: ApiErrorDetail[] | undefined;
 
     if (exception instanceof HttpException) {
