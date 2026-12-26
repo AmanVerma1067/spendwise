@@ -1,0 +1,341 @@
+/**
+ * Real PostgreSQL integration tests for CsvImportService.commitCsv (Phase 0.1 + Audit 02).
+ *
+ * Usage:
+ *   TEST_DATABASE_URL="postgresql://sw_test@localhost/spendwise_test?host=/path/to/sock" \
+ *     pnpm --filter @spendwise/api test:integration
+ */
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, describe, it } from 'node:test';
+import type { Pool } from 'pg';
+import { CsvImportService } from '../../src/modules/documents/csv-import.service';
+import {
+  attachRejectionGuard,
+  cleanupSyntheticUsers,
+  createIsolatedDatabaseService,
+  openVerifiedObserverPool,
+  requireLocalTestDatabaseUrl,
+  waitForLockWaiters,
+} from './test-db.helper';
+
+const SAME_FILE_DUPLICATE_CSV = [
+  'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+  '2026-11-01,Tea,T1,10.00,,INR',
+  '2026-11-01,Tea,T1,10.00,,INR',
+].join('\n');
+
+const DISTINCT_REFS_CSV = [
+  'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+  '2026-11-01,Tea,T1,10.00,,INR',
+  '2026-11-01,Tea,T2,10.00,,INR',
+].join('\n');
+
+const SINGLE_ROW_CSV = [
+  'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+  '2026-11-01,Tea,T1,10.00,,INR',
+].join('\n');
+
+interface ObservedLedgerState {
+  rowCount: number;
+  amounts: string[];
+  balance: string;
+}
+
+async function readLedgerState(
+  observerPool: Pool,
+  userId: string,
+  accountId: string,
+): Promise<ObservedLedgerState> {
+  const txRes = await observerPool.query<{ amount: string }>(
+    `SELECT amount::text AS amount
+       FROM transactions
+      WHERE user_id = $1 AND account_id = $2
+      ORDER BY created_at ASC, id ASC`,
+    [userId, accountId],
+  );
+  const accRes = await observerPool.query<{ current_balance: string }>(
+    `SELECT current_balance::text AS current_balance
+       FROM accounts
+      WHERE id = $1 AND user_id = $2`,
+    [accountId, userId],
+  );
+  assert.equal(accRes.rows.length, 1, 'Expected fixture account to exist');
+
+  return {
+    rowCount: txRes.rows.length,
+    amounts: txRes.rows.map((row) => row.amount),
+    balance: accRes.rows[0]!.current_balance,
+  };
+}
+
+describe('CsvImportService.commitCsv PostgreSQL integration', () => {
+  let testDbUrl = '';
+  let observerPool: Pool;
+  let closeObserver: () => Promise<void> = async () => undefined;
+  const createdUserIds: string[] = [];
+
+  before(async () => {
+    testDbUrl = requireLocalTestDatabaseUrl();
+    const verified = await openVerifiedObserverPool(testDbUrl, [
+      'users',
+      'accounts',
+      'transactions',
+    ]);
+    observerPool = verified.pool;
+    closeObserver = verified.close;
+  });
+
+  after(async () => {
+    try {
+      if (observerPool) {
+        await cleanupSyntheticUsers(observerPool, createdUserIds);
+      }
+    } finally {
+      await closeObserver();
+    }
+  });
+
+  async function seedOwnerAndCheckingAccount(
+    openingBalance = '100.00',
+  ): Promise<{ userId: string; accountId: string }> {
+    const userId = randomUUID();
+    const accountId = randomUUID();
+    const email = `csv-test-${userId}@spendwise.local`;
+
+    await observerPool.query(
+      `INSERT INTO users (id, email, display_name, password_hash, default_currency)
+       VALUES ($1, $2, 'Synthetic CSV Test User', 'not-used-in-service-test', 'INR')`,
+      [userId, email],
+    );
+    createdUserIds.push(userId);
+
+    await observerPool.query(
+      `INSERT INTO accounts (id, user_id, name, account_type, wall_tag, currency, current_balance)
+       VALUES ($1, $2, 'Synthetic Checking', 'BANK_CHECKING', 'INCOME_BILLS', 'INR', $3::numeric(18,2))`,
+      [accountId, userId, openingBalance],
+    );
+
+    return { userId, accountId };
+  }
+
+  it('imports in-file duplicate reference only once, matches balance, and replays cleanly', async () => {
+    const { userId, accountId } = await seedOwnerAndCheckingAccount('100.00');
+    const databaseService = createIsolatedDatabaseService(
+      testDbUrl,
+      `sw_csv_dup_${randomUUID().slice(0, 8)}`,
+    );
+    const csvImportService = new CsvImportService(databaseService);
+
+    try {
+      const firstResult = await csvImportService.commitCsv(
+        userId,
+        accountId,
+        SAME_FILE_DUPLICATE_CSV,
+      );
+      const afterFirst = await readLedgerState(observerPool, userId, accountId);
+
+      const replayResult = await csvImportService.commitCsv(
+        userId,
+        accountId,
+        SAME_FILE_DUPLICATE_CSV,
+      );
+      const afterReplay = await readLedgerState(observerPool, userId, accountId);
+
+      const diag = `Observed state: ${JSON.stringify({
+        firstResult,
+        afterFirst,
+        replayResult,
+        afterReplay,
+      })}`;
+
+      const mismatches: string[] = [];
+      if (afterFirst.rowCount !== 1)
+        mismatches.push(`afterFirst.rowCount expected 1, got ${afterFirst.rowCount}`);
+      if (afterFirst.amounts.length !== 1 || afterFirst.amounts[0] !== '10.00')
+        mismatches.push(
+          `afterFirst.amounts expected ["10.00"], got ${JSON.stringify(afterFirst.amounts)}`,
+        );
+      if (firstResult.importedCount !== 1)
+        mismatches.push(`firstResult.importedCount expected 1, got ${firstResult.importedCount}`);
+      if (firstResult.skippedDuplicateCount !== 1)
+        mismatches.push(
+          `firstResult.skippedDuplicateCount expected 1, got ${firstResult.skippedDuplicateCount}`,
+        );
+      if (firstResult.rejectedCount !== 0)
+        mismatches.push(`firstResult.rejectedCount expected 0, got ${firstResult.rejectedCount}`);
+      if (afterFirst.balance !== '90.00')
+        mismatches.push(`afterFirst.balance expected "90.00", got "${afterFirst.balance}"`);
+      if (afterReplay.rowCount !== 1)
+        mismatches.push(`afterReplay.rowCount expected 1, got ${afterReplay.rowCount}`);
+      if (replayResult.importedCount !== 0)
+        mismatches.push(`replayResult.importedCount expected 0, got ${replayResult.importedCount}`);
+      if (replayResult.skippedDuplicateCount !== 2)
+        mismatches.push(
+          `replayResult.skippedDuplicateCount expected 2, got ${replayResult.skippedDuplicateCount}`,
+        );
+      if (replayResult.rejectedCount !== 0)
+        mismatches.push(`replayResult.rejectedCount expected 0, got ${replayResult.rejectedCount}`);
+      if (JSON.stringify(afterReplay.amounts) !== JSON.stringify(['10.00']))
+        mismatches.push(
+          `afterReplay.amounts expected ["10.00"], got ${JSON.stringify(afterReplay.amounts)}`,
+        );
+      if (afterReplay.balance !== '90.00')
+        mismatches.push(`afterReplay.balance expected "90.00", got "${afterReplay.balance}"`);
+
+      assert.equal(mismatches.length, 0, `${mismatches.join('; ')} | ${diag}`);
+    } finally {
+      await databaseService.onModuleDestroy();
+    }
+  });
+
+  it('control: imports two distinct references with equal amounts and debits balance twice', async () => {
+    const { userId, accountId } = await seedOwnerAndCheckingAccount('100.00');
+    const databaseService = createIsolatedDatabaseService(
+      testDbUrl,
+      `sw_csv_ctrl_${randomUUID().slice(0, 8)}`,
+    );
+    const csvImportService = new CsvImportService(databaseService);
+
+    try {
+      const result = await csvImportService.commitCsv(userId, accountId, DISTINCT_REFS_CSV);
+      const afterCommit = await readLedgerState(observerPool, userId, accountId);
+      const diag = `Observed state: ${JSON.stringify({ result, afterCommit })}`;
+
+      assert.equal(afterCommit.rowCount, 2, diag);
+      assert.deepEqual(afterCommit.amounts, ['10.00', '10.00'], diag);
+      assert.equal(result.importedCount, 2, diag);
+      assert.equal(result.skippedDuplicateCount, 0, diag);
+      assert.equal(result.rejectedCount, 0, diag);
+      assert.equal(afterCommit.balance, '80.00', diag);
+    } finally {
+      await databaseService.onModuleDestroy();
+    }
+  });
+
+  it('concurrent single-row commits accept exactly one row and debit balance once', async () => {
+    const { userId, accountId } = await seedOwnerAndCheckingAccount('100.00');
+    const runTag = randomUUID().slice(0, 8);
+    const appA = `sw_csv_w1_${runTag}`;
+    const appB = `sw_csv_w2_${runTag}`;
+
+    const dbA = createIsolatedDatabaseService(testDbUrl, appA);
+    const dbB = createIsolatedDatabaseService(testDbUrl, appB);
+    const writerA = new CsvImportService(dbA);
+    const writerB = new CsvImportService(dbB);
+    const lockClient = await observerPool.connect();
+
+    let lockHeld = false;
+    let pA: Promise<Awaited<ReturnType<CsvImportService['commitCsv']>>> | undefined;
+    let pB: Promise<Awaited<ReturnType<CsvImportService['commitCsv']>>> | undefined;
+    let barrierError: unknown;
+    let settledA:
+      PromiseSettledResult<Awaited<ReturnType<CsvImportService['commitCsv']>>> | undefined;
+    let settledB:
+      PromiseSettledResult<Awaited<ReturnType<CsvImportService['commitCsv']>>> | undefined;
+
+    try {
+      await lockClient.query('BEGIN');
+      lockHeld = true;
+      await lockClient.query(`SELECT id FROM accounts WHERE id = $1 AND user_id = $2 FOR UPDATE`, [
+        accountId,
+        userId,
+      ]);
+
+      pA = attachRejectionGuard(writerA.commitCsv(userId, accountId, SINGLE_ROW_CSV));
+      pB = attachRejectionGuard(writerB.commitCsv(userId, accountId, SINGLE_ROW_CSV));
+
+      try {
+        await waitForLockWaiters(observerPool, [appA, appB], 5000);
+      } catch (err) {
+        barrierError = err;
+      }
+    } finally {
+      // Always release the blocker BEFORE awaiting writers so writers can terminate promptly.
+      if (lockHeld) {
+        try {
+          await lockClient.query(barrierError ? 'ROLLBACK' : 'COMMIT');
+        } catch {
+          try {
+            await lockClient.query('ROLLBACK');
+          } catch {
+            // Connection already closed.
+          }
+        }
+        lockHeld = false;
+      }
+      lockClient.release();
+
+      if (pA && pB) {
+        [settledA, settledB] = await Promise.allSettled([pA, pB]);
+      } else if (pA) {
+        [settledA] = await Promise.allSettled([pA]);
+      } else if (pB) {
+        [settledB] = await Promise.allSettled([pB]);
+      }
+
+      await Promise.allSettled([dbA.onModuleDestroy(), dbB.onModuleDestroy()]);
+    }
+
+    if (barrierError) {
+      const writerInfo = {
+        writerA:
+          settledA?.status === 'rejected'
+            ? String((settledA.reason as Error)?.message ?? settledA.reason)
+            : settledA?.status,
+        writerB:
+          settledB?.status === 'rejected'
+            ? String((settledB.reason as Error)?.message ?? settledB.reason)
+            : settledB?.status,
+      };
+      throw new Error(
+        `Barrier failed: ${(barrierError as Error).message} | writers=${JSON.stringify(writerInfo)}`,
+        { cause: barrierError },
+      );
+    }
+
+    assert.equal(
+      settledA?.status,
+      'fulfilled',
+      `Writer A failed: ${settledA?.status === 'rejected' ? String(settledA.reason) : 'missing'}`,
+    );
+    assert.equal(
+      settledB?.status,
+      'fulfilled',
+      `Writer B failed: ${settledB?.status === 'rejected' ? String(settledB.reason) : 'missing'}`,
+    );
+
+    const resA = settledA.value;
+    const resB = settledB.value;
+    const finalState = await readLedgerState(observerPool, userId, accountId);
+
+    const totalImported = resA.importedCount + resB.importedCount;
+    const totalSkipped = resA.skippedDuplicateCount + resB.skippedDuplicateCount;
+    const totalRejected = resA.rejectedCount + resB.rejectedCount;
+
+    const diag = `Observed state: ${JSON.stringify({
+      resA,
+      resB,
+      totalImported,
+      totalSkipped,
+      totalRejected,
+      finalState,
+    })}`;
+
+    const mismatches: string[] = [];
+    if (totalImported !== 1) mismatches.push(`totalImported expected 1, got ${totalImported}`);
+    if (totalSkipped !== 1) mismatches.push(`totalSkipped expected 1, got ${totalSkipped}`);
+    if (totalRejected !== 0) mismatches.push(`totalRejected expected 0, got ${totalRejected}`);
+    if (finalState.rowCount !== 1)
+      mismatches.push(`finalState.rowCount expected 1, got ${finalState.rowCount}`);
+    if (finalState.amounts.length !== 1 || finalState.amounts[0] !== '10.00')
+      mismatches.push(
+        `finalState.amounts expected ["10.00"], got ${JSON.stringify(finalState.amounts)}`,
+      );
+    if (finalState.balance !== '90.00')
+      mismatches.push(`finalState.balance expected "90.00", got "${finalState.balance}"`);
+
+    assert.equal(mismatches.length, 0, `${mismatches.join('; ')} | ${diag}`);
+  });
+});
