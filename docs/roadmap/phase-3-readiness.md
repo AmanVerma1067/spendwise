@@ -1,7 +1,7 @@
 # SpendWise Phase 0 Stabilization & Phase 3 Readiness Tracker
 
-**Branch:** `fix/ingestion-csv-balance-integrity`  
-**Base SHA (`origin/main`):** `b92df09d1b08160362d470c304c68af30f5388d2`  
+**Branch:** `fix/ingestion-csv-balance-integrity`
+**Base SHA (`origin/main`):** `b92df09d1b08160362d470c304c68af30f5388d2`
 **Scope:** Phase 1–2 stabilization only. **Phase 3 (contracts, ETL, XLSX, persistent quarantine, MDM, AI, OCR, RAG) has NOT been started.**
 
 ---
