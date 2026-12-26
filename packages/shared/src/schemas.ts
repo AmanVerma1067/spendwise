@@ -204,12 +204,43 @@ export const CreatePresignedUploadSchema = z.object({
     .optional(),
 });
 
+export const CsvImportRowDecisionSchema = z
+  .object({
+    rowNumber: z.number().int().min(2),
+    transactionType: z.enum([
+      TransactionType.INCOME,
+      TransactionType.EXPENSE,
+      TransactionType.TRANSFER,
+      TransactionType.CREDIT_CARD_PAYMENT,
+    ]),
+    counterpartyAccountId: z.string().uuid().optional(),
+    skip: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const needsCounterparty =
+      !data.skip &&
+      (data.transactionType === TransactionType.TRANSFER ||
+        data.transactionType === TransactionType.CREDIT_CARD_PAYMENT);
+    if (needsCounterparty && !data.counterpartyAccountId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['counterpartyAccountId'],
+        message: 'Transfers and credit card payments require a counterpartyAccountId',
+      });
+    }
+  });
+
 export const CsvImportRequestSchema = z.object({
   accountId: z.string().uuid(),
   csvContent: z
     .string()
     .min(1)
     .max(2 * 1024 * 1024),
+  previewDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
+  rowDecisions: z.array(CsvImportRowDecisionSchema).max(5000).optional(),
 });
 
 export const RegisterSchema = z.object({
@@ -285,4 +316,5 @@ export type UpdateTaxChecklistDto = z.infer<typeof UpdateTaxChecklistSchema>;
 export type CreateInsurancePolicyDto = z.infer<typeof CreateInsurancePolicySchema>;
 export type UpsertEpfAccountDto = z.infer<typeof UpsertEpfAccountSchema>;
 export type CreatePresignedUploadDto = z.infer<typeof CreatePresignedUploadSchema>;
+export type CsvImportRowDecisionDto = z.infer<typeof CsvImportRowDecisionSchema>;
 export type CsvImportRequestDto = z.infer<typeof CsvImportRequestSchema>;

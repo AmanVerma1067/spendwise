@@ -8,8 +8,11 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { TransactionType } from '@spendwise/shared';
 import type { Pool } from 'pg';
 import { CsvImportService } from '../../src/modules/documents/csv-import.service';
 import {
@@ -490,6 +493,84 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
       assert.equal(state.balance, '100.00');
     } finally {
       await databaseService.onModuleDestroy();
+    }
+  });
+
+  it('commits reviewed sample_bank_statement.csv with transfer & card settlement -> 3680.50 expenses and rejects stale previewDigest', async () => {
+    const { userId, accountId: checkingId } = await seedOwnerAndCheckingAccount('20000.00');
+    const savingsId = randomUUID();
+    const cardId = randomUUID();
+    await observerPool.query(
+      `INSERT INTO accounts (id, user_id, name, account_type, wall_tag, currency, current_balance)
+       VALUES
+         ($1, $3, 'Shield Savings', 'BANK_SAVINGS', 'EMERGENCY_SHIELD', 'INR', 5000.00),
+         ($2, $3, 'Primary Card', 'CREDIT_CARD_UNSECURED', 'CREDIT_LIABILITY', 'INR', -8450.00)`,
+      [savingsId, cardId, userId],
+    );
+
+    const csvPath = resolve(__dirname, '../../../../../data/samples/sample_bank_statement.csv');
+    const sampleCsv = readFileSync(csvPath, 'utf8');
+
+    const dbSvc = createIsolatedDatabaseService(
+      testDbUrl,
+      `sw_csv_rev_${randomUUID().slice(0, 8)}`,
+    );
+    const csvSvc = new CsvImportService(dbSvc);
+
+    try {
+      const preview = await csvSvc.previewCsv(userId, checkingId, sampleCsv);
+      assert.equal(preview.validRows.length, 6);
+      assert.equal(preview.rejectedRows.length, 1);
+      assert.ok(preview.previewDigest);
+
+      // Stale preview digest (e.g. from another account or edited file) must fail with 409
+      await assert.rejects(
+        () =>
+          csvSvc.commitCsv(userId, savingsId, sampleCsv, undefined, {
+            previewDigest: preview.previewDigest,
+          }),
+        ConflictException,
+      );
+
+      const transferRow = preview.validRows.find((r) => r.referenceNo === 'INT-5521')!;
+      const cardPayRow = preview.validRows.find((r) => r.referenceNo === 'CC-PAY-771')!;
+
+      const commit = await csvSvc.commitCsv(userId, checkingId, sampleCsv, undefined, {
+        previewDigest: preview.previewDigest,
+        rowDecisions: [
+          {
+            rowNumber: transferRow.rowNumber,
+            transactionType: TransactionType.TRANSFER,
+            counterpartyAccountId: savingsId,
+          },
+          {
+            rowNumber: cardPayRow.rowNumber,
+            transactionType: TransactionType.CREDIT_CARD_PAYMENT,
+            counterpartyAccountId: cardId,
+          },
+        ],
+      });
+      assert.deepEqual(commit, { importedCount: 6, skippedDuplicateCount: 0, rejectedCount: 1 });
+
+      const expenseSum = await observerPool.query<{ total: string }>(
+        `SELECT COALESCE(SUM(amount), 0)::numeric(18,2)::text AS total
+           FROM transactions
+          WHERE user_id = $1 AND transaction_type = 'EXPENSE'`,
+        [userId],
+      );
+      assert.equal(expenseSum.rows[0]!.total, '3680.50');
+
+      const accRows = await observerPool.query<{ name: string; current_balance: string }>(
+        `SELECT name, current_balance::text AS current_balance
+           FROM accounts WHERE user_id = $1 ORDER BY name ASC`,
+        [userId],
+      );
+      const balMap = new Map(accRows.rows.map((r) => [r.name, r.current_balance]));
+      assert.equal(balMap.get('Shield Savings'), '20000.00'); // 5000 + 15000 transfer
+      assert.equal(balMap.get('Primary Card'), '0.00'); // -8450 + 8450 settlement
+      assert.equal(balMap.get('Synthetic Checking'), '57869.50'); // 20000 + 65000 - 340 - 15000 - 1200 - 8450 - 2140.50
+    } finally {
+      await dbSvc.onModuleDestroy();
     }
   });
 });

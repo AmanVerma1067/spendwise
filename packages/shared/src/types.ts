@@ -353,10 +353,12 @@ export interface CsvImportPreviewRowDto {
   description: string;
   referenceNo: string;
   transactionType: string;
+  direction?: 'DEBIT' | 'CREDIT';
   amount: string;
   currency: string;
   externalRefHash: string;
   isDuplicate: boolean;
+  needsReview?: boolean;
 }
 
 export interface CsvImportRejectedRowDto {
@@ -368,6 +370,7 @@ export interface CsvImportRejectedRowDto {
 
 export interface CsvImportPreviewDto {
   accountId: string;
+  previewDigest?: string;
   totalRows: number;
   validRows: CsvImportPreviewRowDto[];
   rejectedRows: CsvImportRejectedRowDto[];

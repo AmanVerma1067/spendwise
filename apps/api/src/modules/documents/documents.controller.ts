@@ -81,6 +81,9 @@ export class DocumentsController {
     @Body(new ZodValidationPipe(CsvImportRequestSchema)) dto: CsvImportRequestDto,
     @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<CsvImportCommitResultDto> {
-    return this.csvImportService.commitCsv(user.id, dto.accountId, dto.csvContent, idempotencyKey);
+    return this.csvImportService.commitCsv(user.id, dto.accountId, dto.csvContent, idempotencyKey, {
+      previewDigest: dto.previewDigest,
+      rowDecisions: dto.rowDecisions,
+    });
   }
 }
