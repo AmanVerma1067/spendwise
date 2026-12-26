@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   type CreateRecurringRuleDto,
   type CreditCardHealthDto,
@@ -8,21 +8,25 @@ import {
   TransactionType,
   type UpcomingObligationsDto,
 } from '@spendwise/shared';
-import { and, asc, eq, gte, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lte } from 'drizzle-orm';
 import {
   isCreditCardAccount,
   splitCreditCardBalance,
 } from '../../common/utils/account-policy.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
+import { normalizeUuid } from '../../common/utils/uuid.util';
 import { DatabaseService } from '../../database/database.service';
 import {
   accounts,
+  categories,
   recurringRules,
+  salaryRecords,
   strategyProfiles,
   transactions,
   users,
 } from '../../database/schema';
 import { LedgerService } from '../ledger/ledger.service';
+import { PlanningService } from '../planning/planning.service';
 
 export interface CreditCardAccountInput {
   id: string;
@@ -49,48 +53,72 @@ export class CreditService {
     private readonly ledgerService: LedgerService,
   ) {}
 
-  async getCreditHealth(userId: string): Promise<CreditHealthDto> {
-    const thirtyDaysAgo = new Date();
+  async getCreditHealth(userId: string, now = new Date()): Promise<CreditHealthDto> {
+    const canonicalUserId = normalizeUuid(userId);
+    const thirtyDaysAgo = new Date(now.getTime());
     thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 30);
 
-    const [[profile], [userRow], accountRows, ruleRows, incomeRows] = await Promise.all([
-      this.databaseService.db
-        .select()
-        .from(strategyProfiles)
-        .where(eq(strategyProfiles.userId, userId))
-        .limit(1),
-      this.databaseService.db
-        .select({ defaultCurrency: users.defaultCurrency })
-        .from(users)
-        .where(eq(users.id, userId))
-        .limit(1),
-      this.databaseService.db
-        .select()
-        .from(accounts)
-        .where(and(eq(accounts.userId, userId), eq(accounts.isArchived, false))),
-      this.databaseService.db
-        .select()
-        .from(recurringRules)
-        .where(and(eq(recurringRules.userId, userId), eq(recurringRules.isActive, true))),
-      this.databaseService.db
-        .select({ amount: transactions.amount })
-        .from(transactions)
-        .where(
-          and(
-            eq(transactions.userId, userId),
-            eq(transactions.transactionType, TransactionType.INCOME),
-            gte(transactions.occurredAt, thirtyDaysAgo),
+    const [[profile], [userRow], accountRows, ruleRows, latestSalaryRows, incomeRows] =
+      await Promise.all([
+        this.databaseService.db
+          .select()
+          .from(strategyProfiles)
+          .where(eq(strategyProfiles.userId, canonicalUserId))
+          .limit(1),
+        this.databaseService.db
+          .select({ defaultCurrency: users.defaultCurrency })
+          .from(users)
+          .where(eq(users.id, canonicalUserId))
+          .limit(1),
+        this.databaseService.db
+          .select()
+          .from(accounts)
+          .where(and(eq(accounts.userId, canonicalUserId), eq(accounts.isArchived, false))),
+        this.databaseService.db
+          .select()
+          .from(recurringRules)
+          .where(
+            and(eq(recurringRules.userId, canonicalUserId), eq(recurringRules.isActive, true)),
           ),
-        ),
-    ]);
+        this.databaseService.db
+          .select({
+            netCredited: salaryRecords.netCredited,
+            conditionalBonus: salaryRecords.conditionalBonus,
+          })
+          .from(salaryRecords)
+          .where(eq(salaryRecords.userId, canonicalUserId))
+          .orderBy(desc(salaryRecords.payMonth))
+          .limit(1),
+        // Bound income window to [now - 30d, now] so future-dated entries never inflate EMI affordability.
+        this.databaseService.db
+          .select({ amount: transactions.amount, currency: transactions.currency })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, canonicalUserId),
+              eq(transactions.transactionType, TransactionType.INCOME),
+              gte(transactions.occurredAt, thirtyDaysAgo),
+              lte(transactions.occurredAt, now),
+            ),
+          ),
+      ]);
 
     const currency = profile?.currency.trim() ?? userRow?.defaultCurrency.trim() ?? 'INR';
     const utilizationThresholdPct = profile ? Number(profile.creditUtilizationAlertPct) : 30;
     const emiCeilingPct = profile ? Number(profile.emiCeilingPct) : 30;
 
     let incomeMinor = 0n;
-    for (const row of incomeRows) {
-      incomeMinor += parseMoneyToMinor(row.amount);
+    if (latestSalaryRows[0]) {
+      const guaranteed = PlanningService.computeGuaranteedMonthlyTakeHome(
+        latestSalaryRows[0].netCredited,
+        latestSalaryRows[0].conditionalBonus,
+      );
+      incomeMinor = parseMoneyToMinor(guaranteed);
+    } else {
+      for (const row of incomeRows) {
+        if (row.currency.trim().toUpperCase() !== currency.toUpperCase()) continue;
+        incomeMinor += parseMoneyToMinor(row.amount);
+      }
     }
 
     return CreditService.computeCreditHealth({
@@ -108,12 +136,14 @@ export class CreditService {
         creditLimit: a.creditLimit,
         isArchived: a.isArchived,
       })),
-      emiRules: ruleRows.map((r) => ({
-        amount: r.amount,
-        cadence: r.cadence,
-        isEmi: r.isEmi,
-        isActive: r.isActive,
-      })),
+      emiRules: ruleRows
+        .filter((r) => r.currency.trim().toUpperCase() === currency.toUpperCase())
+        .map((r) => ({
+          amount: r.amount,
+          cadence: r.cadence,
+          isEmi: r.isEmi,
+          isActive: r.isActive,
+        })),
     });
   }
 
@@ -121,23 +151,85 @@ export class CreditService {
     userId: string,
     dto: CreateRecurringRuleDto,
   ): Promise<RecurringRuleDto> {
+    const canonicalUserId = normalizeUuid(userId);
+    const canonicalAccountId = normalizeUuid(dto.accountId);
+    const canonicalCounterpartyId = dto.counterpartyAccountId
+      ? normalizeUuid(dto.counterpartyAccountId)
+      : undefined;
+    const canonicalCategoryId = dto.categoryId ? normalizeUuid(dto.categoryId) : undefined;
+
+    const requiresCounterparty =
+      dto.transactionType === TransactionType.TRANSFER ||
+      dto.transactionType === TransactionType.CREDIT_CARD_PAYMENT;
+
+    if (requiresCounterparty && !canonicalCounterpartyId) {
+      throw new BadRequestException(
+        'Transfers and credit card payments require a counterpartyAccountId',
+      );
+    }
+    if (canonicalCounterpartyId && canonicalCounterpartyId === canonicalAccountId) {
+      throw new BadRequestException('counterpartyAccountId must differ from accountId');
+    }
+
     const [acc] = await this.databaseService.db
-      .select({ id: accounts.id })
+      .select()
       .from(accounts)
-      .where(and(eq(accounts.id, dto.accountId), eq(accounts.userId, userId)))
+      .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
       .limit(1);
 
-    if (!acc) {
+    if (!acc || acc.isArchived) {
       throw new NotFoundException('Referenced account not found');
+    }
+    if (acc.currency.trim().toUpperCase() !== dto.currency.toUpperCase()) {
+      throw new BadRequestException(
+        `Currency mismatch: rule currency ${dto.currency} does not match account currency ${acc.currency.trim()}`,
+      );
+    }
+
+    if (canonicalCounterpartyId) {
+      const [cp] = await this.databaseService.db
+        .select()
+        .from(accounts)
+        .where(and(eq(accounts.id, canonicalCounterpartyId), eq(accounts.userId, canonicalUserId)))
+        .limit(1);
+
+      if (!cp || cp.isArchived) {
+        throw new NotFoundException('Referenced counterparty account not found');
+      }
+      if (cp.currency.trim().toUpperCase() !== dto.currency.toUpperCase()) {
+        throw new BadRequestException(
+          `Currency mismatch: rule currency ${dto.currency} does not match counterparty currency ${cp.currency.trim()}`,
+        );
+      }
+      if (dto.transactionType === TransactionType.CREDIT_CARD_PAYMENT) {
+        if (isCreditCardAccount(acc)) {
+          throw new BadRequestException('CREDIT_CARD_PAYMENT source cannot be a credit card');
+        }
+        if (!isCreditCardAccount(cp)) {
+          throw new BadRequestException('CREDIT_CARD_PAYMENT counterparty must be a credit card');
+        }
+      }
+    }
+
+    if (canonicalCategoryId) {
+      const [cat] = await this.databaseService.db
+        .select({ id: categories.id })
+        .from(categories)
+        .where(and(eq(categories.id, canonicalCategoryId), eq(categories.userId, canonicalUserId)))
+        .limit(1);
+
+      if (!cat) {
+        throw new NotFoundException('Referenced category not found');
+      }
     }
 
     const [created] = await this.databaseService.db
       .insert(recurringRules)
       .values({
-        userId,
-        accountId: dto.accountId,
-        counterpartyAccountId: dto.counterpartyAccountId ?? null,
-        categoryId: dto.categoryId ?? null,
+        userId: canonicalUserId,
+        accountId: canonicalAccountId,
+        counterpartyAccountId: canonicalCounterpartyId ?? null,
+        categoryId: canonicalCategoryId ?? null,
         title: dto.title,
         transactionType: dto.transactionType,
         amount: formatMinorToMoney(parseMoneyToMinor(dto.amount)),
@@ -159,28 +251,35 @@ export class CreditService {
     const rows = await this.databaseService.db
       .select()
       .from(recurringRules)
-      .where(and(eq(recurringRules.userId, userId), eq(recurringRules.isActive, true)))
+      .where(
+        and(eq(recurringRules.userId, normalizeUuid(userId)), eq(recurringRules.isActive, true)),
+      )
       .orderBy(asc(recurringRules.nextDueAt));
 
     return rows.map((row) => this.toRuleDto(row));
   }
 
-  async getUpcomingObligations(userId: string, daysAhead = 30): Promise<UpcomingObligationsDto> {
-    const horizon = new Date();
+  async getUpcomingObligations(
+    userId: string,
+    daysAhead = 30,
+    now = new Date(),
+  ): Promise<UpcomingObligationsDto> {
+    const canonicalUserId = normalizeUuid(userId);
+    const horizon = new Date(now.getTime());
     horizon.setUTCDate(horizon.getUTCDate() + daysAhead);
 
     const [[userRow], rows] = await Promise.all([
       this.databaseService.db
         .select({ defaultCurrency: users.defaultCurrency })
         .from(users)
-        .where(eq(users.id, userId))
+        .where(eq(users.id, canonicalUserId))
         .limit(1),
       this.databaseService.db
         .select()
         .from(recurringRules)
         .where(
           and(
-            eq(recurringRules.userId, userId),
+            eq(recurringRules.userId, canonicalUserId),
             eq(recurringRules.isActive, true),
             lte(recurringRules.nextDueAt, horizon),
           ),
@@ -188,8 +287,10 @@ export class CreditService {
         .orderBy(asc(recurringRules.nextDueAt)),
     ]);
 
+    const currency = userRow?.defaultCurrency.trim() ?? 'INR';
     let totalMinor = 0n;
     for (const row of rows) {
+      if (row.currency.trim().toUpperCase() !== currency.toUpperCase()) continue;
       if (
         row.transactionType === TransactionType.EXPENSE ||
         row.transactionType === TransactionType.CREDIT_CARD_PAYMENT
@@ -199,7 +300,7 @@ export class CreditService {
     }
 
     return {
-      currency: userRow?.defaultCurrency.trim() ?? 'INR',
+      currency,
       totalUpcomingAmount: formatMinorToMoney(totalMinor),
       items: rows.map((row) => this.toRuleDto(row)),
     };
@@ -208,7 +309,12 @@ export class CreditService {
   async deleteRecurringRule(userId: string, ruleId: string): Promise<{ deleted: boolean }> {
     const deleted = await this.databaseService.db
       .delete(recurringRules)
-      .where(and(eq(recurringRules.id, ruleId), eq(recurringRules.userId, userId)))
+      .where(
+        and(
+          eq(recurringRules.id, normalizeUuid(ruleId)),
+          eq(recurringRules.userId, normalizeUuid(userId)),
+        ),
+      )
       .returning({ id: recurringRules.id });
 
     if (deleted.length === 0) {
@@ -217,43 +323,99 @@ export class CreditService {
     return { deleted: true };
   }
 
-  async runDueRecurringRules(now = new Date()): Promise<{ processed: number }> {
-    const dueRules = await this.databaseService.db
-      .select()
+  /**
+   * Processes each due recurring rule in its own atomic transaction using FOR UPDATE SKIP LOCKED.
+   * Failures are isolated per rule so one broken/invalid rule never blocks other users' bills.
+   */
+  async runDueRecurringRules(now = new Date()): Promise<{
+    processed: number;
+    skipped: number;
+    failed: number;
+    failures: Array<{ ruleId: string; reason: string }>;
+  }> {
+    const candidates = await this.databaseService.db
+      .select({ id: recurringRules.id })
       .from(recurringRules)
       .where(and(eq(recurringRules.isActive, true), lte(recurringRules.nextDueAt, now)))
       .orderBy(asc(recurringRules.nextDueAt));
 
     let processed = 0;
-    for (const rule of dueRules) {
-      const idempotencyKey = CreditService.buildRecurringIdempotencyKey(rule.id, rule.nextDueAt);
+    let skipped = 0;
+    let failed = 0;
+    const failures: Array<{ ruleId: string; reason: string }> = [];
 
-      await this.ledgerService.createTransaction(
-        rule.userId,
-        {
-          accountId: rule.accountId,
-          counterpartyAccountId: rule.counterpartyAccountId ?? undefined,
-          categoryId: rule.categoryId ?? undefined,
-          transactionType: rule.transactionType as TransactionType,
-          amount: rule.amount,
-          currency: rule.currency.trim() as CreateRecurringRuleDto['currency'],
-          occurredAt: rule.nextDueAt.toISOString(),
-          merchantRaw: rule.title,
-          notes: 'Recurring schedule',
-        },
-        idempotencyKey,
-      );
+    for (const candidate of candidates) {
+      try {
+        const outcome = await this.databaseService.db.transaction(async (tx) => {
+          const [rule] = await tx
+            .select()
+            .from(recurringRules)
+            .where(
+              and(
+                eq(recurringRules.id, candidate.id),
+                eq(recurringRules.isActive, true),
+                lte(recurringRules.nextDueAt, now),
+              ),
+            )
+            .for('update', { skipLocked: true })
+            .limit(1);
 
-      const nextDueAt = CreditService.advanceNextDueAt(rule.nextDueAt, rule.cadence);
-      await this.databaseService.db
-        .update(recurringRules)
-        .set({ nextDueAt, lastRunAt: now, updatedAt: now })
-        .where(eq(recurringRules.id, rule.id));
+          if (!rule) {
+            return 'skipped' as const;
+          }
 
-      processed += 1;
+          const idempotencyKey = CreditService.buildRecurringIdempotencyKey(
+            rule.id,
+            rule.nextDueAt,
+          );
+
+          await this.ledgerService.createTransactionInTx(
+            tx,
+            rule.userId,
+            {
+              accountId: rule.accountId,
+              counterpartyAccountId: rule.counterpartyAccountId ?? undefined,
+              categoryId: rule.categoryId ?? undefined,
+              transactionType: rule.transactionType as TransactionType,
+              amount: rule.amount,
+              currency: rule.currency.trim() as CreateRecurringRuleDto['currency'],
+              occurredAt: rule.nextDueAt.toISOString(),
+              merchantRaw: rule.title,
+              notes: 'Recurring schedule',
+            },
+            idempotencyKey,
+          );
+
+          const nextDueAt = CreditService.advanceNextDueAt(rule.nextDueAt, rule.cadence);
+          await tx
+            .update(recurringRules)
+            .set({ nextDueAt, lastRunAt: now, updatedAt: now })
+            .where(
+              and(
+                eq(recurringRules.id, rule.id),
+                eq(recurringRules.userId, rule.userId),
+                eq(recurringRules.nextDueAt, rule.nextDueAt),
+              ),
+            );
+
+          return 'processed' as const;
+        });
+
+        if (outcome === 'processed') {
+          processed += 1;
+        } else {
+          skipped += 1;
+        }
+      } catch (err) {
+        failed += 1;
+        failures.push({
+          ruleId: candidate.id,
+          reason: err instanceof Error ? err.name : 'UNKNOWN_ERROR',
+        });
+      }
     }
 
-    return { processed };
+    return { processed, skipped, failed, failures };
   }
 
   static computeCreditHealth(input: {
@@ -320,7 +482,7 @@ export class CreditService {
         : 0;
 
     const emiCeilingAlert =
-      input.monthlyGuaranteedIncomeMinor > 0n && emiRatioPct > input.emiCeilingPct;
+      input.monthlyGuaranteedIncomeMinor > 0n && emiRatioPct >= input.emiCeilingPct;
 
     return {
       currency: input.currency,
@@ -335,19 +497,37 @@ export class CreditService {
   }
 
   static buildRecurringIdempotencyKey(ruleId: string, nextDueAt: Date): string {
-    return `recurring:${ruleId}:${nextDueAt.toISOString()}`;
+    return `recurring:${normalizeUuid(ruleId)}:${nextDueAt.toISOString()}`;
   }
 
+  /**
+   * Advances recurring schedule while clamping month-end and leap-day dates
+   * (e.g., 2027-01-31 -> 2027-02-28, 2028-01-31 -> 2028-02-29).
+   */
   static advanceNextDueAt(current: Date, cadence: string): Date {
-    const next = new Date(current.getTime());
-    if (cadence === RecurringCadence.QUARTERLY) {
-      next.setUTCMonth(next.getUTCMonth() + 3);
-    } else if (cadence === RecurringCadence.YEARLY) {
-      next.setUTCFullYear(next.getUTCFullYear() + 1);
-    } else {
-      next.setUTCMonth(next.getUTCMonth() + 1);
-    }
-    return next;
+    const year = current.getUTCFullYear();
+    const month = current.getUTCMonth();
+    const day = current.getUTCDate();
+    const monthsToAdd =
+      cadence === RecurringCadence.QUARTERLY ? 3 : cadence === RecurringCadence.YEARLY ? 12 : 1;
+
+    const targetMonthIndex = month + monthsToAdd;
+    const targetYear = year + Math.floor(targetMonthIndex / 12);
+    const targetMonth = targetMonthIndex % 12;
+    const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+    const clampedDay = Math.min(day, lastDayOfTargetMonth);
+
+    return new Date(
+      Date.UTC(
+        targetYear,
+        targetMonth,
+        clampedDay,
+        current.getUTCHours(),
+        current.getUTCMinutes(),
+        current.getUTCSeconds(),
+        current.getUTCMilliseconds(),
+      ),
+    );
   }
 
   private toRuleDto(row: typeof recurringRules.$inferSelect): RecurringRuleDto {
