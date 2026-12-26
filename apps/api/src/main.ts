@@ -1,7 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { json } from 'express';
 import { AppModule } from './app.module';
 import { validateProductionConfig } from './common/config/production-config.guard';
 import { HttpExceptionEnvelopeFilter } from './common/filters/http-exception.filter';
@@ -9,10 +9,10 @@ import { ResponseEnvelopeInterceptor } from './common/interceptors/response-enve
 
 async function bootstrap(): Promise<void> {
   validateProductionConfig();
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   // Align HTTP JSON body size with CsvImportRequestSchema (2 MB CSV payload + JSON envelope overhead).
-  app.use(json({ limit: '3mb' }));
+  app.useBodyParser('json', { limit: '3mb' });
 
   app.setGlobalPrefix('api/v1');
   app.enableShutdownHooks();
