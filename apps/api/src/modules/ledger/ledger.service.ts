@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -13,6 +14,11 @@ import {
 } from '@spendwise/shared';
 import { and, asc, desc, eq, gte, inArray, lt, lte, or } from 'drizzle-orm';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
+import {
+  acquireIdempotencyLock,
+  canonicalJsonStringify,
+  normalizeUuid,
+} from '../../common/utils/uuid.util';
 import { DatabaseService } from '../../database/database.service';
 import { accounts, categories, idempotencyKeys, transactions } from '../../database/schema';
 import { sha256Hex } from '../auth/crypto.util';
@@ -21,6 +27,8 @@ interface LedgerCursor {
   occurredAt: string;
   id: string;
 }
+
+export type DbTransaction = Parameters<Parameters<DatabaseService['db']['transaction']>[0]>[0];
 
 @Injectable()
 export class LedgerService {
@@ -31,134 +39,181 @@ export class LedgerService {
     dto: CreateTransactionDto,
     idempotencyKey?: string,
   ): Promise<TransactionDto> {
+    return this.databaseService.db.transaction(async (tx) =>
+      this.createTransactionInTx(tx, userId, dto, idempotencyKey),
+    );
+  }
+
+  /**
+   * Transaction-aware ledger writer so callers (including recurring jobs) can compose
+   * account mutations, ledger insert, and idempotency claims atomically.
+   */
+  async createTransactionInTx(
+    tx: DbTransaction,
+    userId: string,
+    dto: CreateTransactionDto,
+    idempotencyKey?: string,
+  ): Promise<TransactionDto> {
+    const canonicalUserId = normalizeUuid(userId);
+    const canonicalDto: CreateTransactionDto = {
+      ...dto,
+      accountId: normalizeUuid(dto.accountId),
+      counterpartyAccountId: dto.counterpartyAccountId
+        ? normalizeUuid(dto.counterpartyAccountId)
+        : undefined,
+      categoryId: dto.categoryId ? normalizeUuid(dto.categoryId) : undefined,
+      amount: formatMinorToMoney(parseMoneyToMinor(dto.amount)),
+    };
+
     const normalizedKey = idempotencyKey?.trim() || undefined;
     const requestHash = normalizedKey
       ? sha256Hex(
-          JSON.stringify({
+          canonicalJsonStringify({
             method: 'POST',
             path: '/api/v1/transactions',
-            body: dto,
+            body: canonicalDto,
           }),
         )
       : undefined;
 
-    const sortedAccountIds = Array.from(
-      new Set(
-        dto.counterpartyAccountId ? [dto.accountId, dto.counterpartyAccountId] : [dto.accountId],
-      ),
-    ).sort();
+    if (normalizedKey && requestHash) {
+      // Serialize concurrent claims per (userId, idempotencyKey) BEFORE locking accounts.
+      await acquireIdempotencyLock(tx, canonicalUserId, normalizedKey);
 
-    return this.databaseService.db.transaction(async (tx) => {
-      if (normalizedKey && requestHash) {
-        const [existingKey] = await tx
-          .select()
-          .from(idempotencyKeys)
-          .where(
-            and(
-              eq(idempotencyKeys.userId, userId),
-              eq(idempotencyKeys.idempotencyKey, normalizedKey),
-            ),
-          )
-          .limit(1);
+      const [existingKey] = await tx
+        .select()
+        .from(idempotencyKeys)
+        .where(
+          and(
+            eq(idempotencyKeys.userId, canonicalUserId),
+            eq(idempotencyKeys.idempotencyKey, normalizedKey),
+          ),
+        )
+        .limit(1);
 
-        if (existingKey) {
-          if (existingKey.requestHash !== requestHash) {
+      if (existingKey) {
+        if (existingKey.expiresAt.getTime() <= Date.now()) {
+          await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.id, existingKey.id));
+        } else {
+          if (
+            existingKey.requestHash !== requestHash ||
+            existingKey.requestMethod !== 'POST' ||
+            existingKey.requestPath !== '/api/v1/transactions'
+          ) {
             throw new ConflictException('Idempotency-Key reused with different request payload');
           }
           return existingKey.responseBody as TransactionDto;
         }
       }
+    }
 
-      // Lock affected accounts in deterministic ascending UUID order to prevent deadlocks.
-      const lockedAccounts = await tx
-        .select()
-        .from(accounts)
-        .where(and(eq(accounts.userId, userId), inArray(accounts.id, sortedAccountIds)))
-        .orderBy(asc(accounts.id))
-        .for('update');
+    const deltas = LedgerService.computeBalanceDeltas(canonicalDto);
+    const sortedAccountIds = Array.from(
+      new Set(
+        canonicalDto.counterpartyAccountId
+          ? [canonicalDto.accountId, canonicalDto.counterpartyAccountId]
+          : [canonicalDto.accountId],
+      ),
+    ).sort();
 
-      if (lockedAccounts.length !== sortedAccountIds.length) {
-        throw new NotFoundException('Referenced account not found');
+    // Lock affected accounts in deterministic ascending canonical UUID order to prevent deadlocks.
+    const lockedAccounts = await tx
+      .select()
+      .from(accounts)
+      .where(and(eq(accounts.userId, canonicalUserId), inArray(accounts.id, sortedAccountIds)))
+      .orderBy(asc(accounts.id))
+      .for('update');
+
+    if (lockedAccounts.length !== sortedAccountIds.length) {
+      throw new NotFoundException('Referenced account not found');
+    }
+
+    const lockedById = new Map(lockedAccounts.map((acc) => [normalizeUuid(acc.id), acc]));
+    for (const deltaKey of deltas.keys()) {
+      if (!lockedById.has(deltaKey)) {
+        throw new InternalServerErrorException('Missing locked account leg for balance delta');
       }
+    }
 
-      for (const acc of lockedAccounts) {
-        if (acc.isArchived) {
-          throw new BadRequestException(`Account "${acc.name}" is archived`);
-        }
+    for (const acc of lockedAccounts) {
+      if (acc.isArchived) {
+        throw new BadRequestException(`Account "${acc.name}" is archived`);
       }
+    }
 
-      if (dto.categoryId) {
-        const [cat] = await tx
-          .select({ id: categories.id })
-          .from(categories)
-          .where(and(eq(categories.id, dto.categoryId), eq(categories.userId, userId)))
-          .limit(1);
-        if (!cat) {
-          throw new NotFoundException('Referenced category not found');
-        }
+    if (canonicalDto.categoryId) {
+      const [cat] = await tx
+        .select({ id: categories.id })
+        .from(categories)
+        .where(
+          and(eq(categories.id, canonicalDto.categoryId), eq(categories.userId, canonicalUserId)),
+        )
+        .limit(1);
+      if (!cat) {
+        throw new NotFoundException('Referenced category not found');
       }
+    }
 
-      const deltas = LedgerService.computeBalanceDeltas(dto);
-      const now = new Date();
-
-      for (const acc of lockedAccounts) {
-        const delta = deltas.get(acc.id);
-        if (delta && delta !== 0n) {
-          const nextBalance = formatMinorToMoney(parseMoneyToMinor(acc.currentBalance) + delta);
-          await tx
-            .update(accounts)
-            .set({ currentBalance: nextBalance, updatedAt: now })
-            .where(and(eq(accounts.id, acc.id), eq(accounts.userId, userId)));
-        }
+    const now = new Date();
+    for (const acc of lockedAccounts) {
+      const canonicalId = normalizeUuid(acc.id);
+      const delta = deltas.get(canonicalId);
+      if (delta && delta !== 0n) {
+        const nextBalance = formatMinorToMoney(parseMoneyToMinor(acc.currentBalance) + delta);
+        await tx
+          .update(accounts)
+          .set({ currentBalance: nextBalance, updatedAt: now })
+          .where(and(eq(accounts.id, acc.id), eq(accounts.userId, canonicalUserId)));
       }
+    }
 
-      const normalizedAmount = formatMinorToMoney(parseMoneyToMinor(dto.amount));
-      const [inserted] = await tx
-        .insert(transactions)
-        .values({
-          userId,
-          accountId: dto.accountId,
-          counterpartyAccountId: dto.counterpartyAccountId ?? null,
-          categoryId: dto.categoryId ?? null,
-          transactionType: dto.transactionType,
-          amount: normalizedAmount,
-          currency: dto.currency,
-          occurredAt: new Date(dto.occurredAt),
-          merchantRaw: dto.merchantRaw ?? null,
-          notes: dto.notes ?? null,
-        })
-        .returning();
+    const [inserted] = await tx
+      .insert(transactions)
+      .values({
+        userId: canonicalUserId,
+        accountId: canonicalDto.accountId,
+        counterpartyAccountId: canonicalDto.counterpartyAccountId ?? null,
+        categoryId: canonicalDto.categoryId ?? null,
+        transactionType: canonicalDto.transactionType,
+        amount: canonicalDto.amount,
+        currency: canonicalDto.currency,
+        occurredAt: new Date(canonicalDto.occurredAt),
+        merchantRaw: canonicalDto.merchantRaw ?? null,
+        notes: canonicalDto.notes ?? null,
+      })
+      .returning();
 
-      if (!inserted) {
-        throw new Error('Failed to insert transaction');
-      }
+    if (!inserted) {
+      throw new Error('Failed to insert transaction');
+    }
 
-      const dtoResult = this.toDto(inserted);
+    const dtoResult = this.toDto(inserted);
 
-      if (normalizedKey && requestHash) {
-        await tx.insert(idempotencyKeys).values({
-          userId,
-          idempotencyKey: normalizedKey,
-          requestMethod: 'POST',
-          requestPath: '/api/v1/transactions',
-          requestHash,
-          responseStatus: 201,
-          responseBody: dtoResult,
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        });
-      }
+    if (normalizedKey && requestHash) {
+      await tx.insert(idempotencyKeys).values({
+        userId: canonicalUserId,
+        idempotencyKey: normalizedKey,
+        requestMethod: 'POST',
+        requestPath: '/api/v1/transactions',
+        requestHash,
+        responseStatus: 201,
+        responseBody: dtoResult,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      });
+    }
 
-      return dtoResult;
-    });
+    return dtoResult;
   }
 
   async findAll(userId: string, filter: TransactionFilterDto): Promise<CursorPage<TransactionDto>> {
-    const conditions = [eq(transactions.userId, userId)];
+    const canonicalUserId = normalizeUuid(userId);
+    const conditions = [eq(transactions.userId, canonicalUserId)];
 
     if (filter.accountId) {
+      const canonicalAccountId = normalizeUuid(filter.accountId);
       const accountMatch = or(
-        eq(transactions.accountId, filter.accountId),
-        eq(transactions.counterpartyAccountId, filter.accountId),
+        eq(transactions.accountId, canonicalAccountId),
+        eq(transactions.counterpartyAccountId, canonicalAccountId),
       );
       if (accountMatch) {
         conditions.push(accountMatch);
@@ -166,7 +221,7 @@ export class LedgerService {
     }
 
     if (filter.categoryId) {
-      conditions.push(eq(transactions.categoryId, filter.categoryId));
+      conditions.push(eq(transactions.categoryId, normalizeUuid(filter.categoryId)));
     }
 
     if (filter.transactionType) {
@@ -186,7 +241,10 @@ export class LedgerService {
       const cursorDate = new Date(decoded.occurredAt);
       const keyset = or(
         lt(transactions.occurredAt, cursorDate),
-        and(eq(transactions.occurredAt, cursorDate), lt(transactions.id, decoded.id)),
+        and(
+          eq(transactions.occurredAt, cursorDate),
+          lt(transactions.id, normalizeUuid(decoded.id)),
+        ),
       );
       if (keyset) {
         conditions.push(keyset);
@@ -218,9 +276,14 @@ export class LedgerService {
   }
 
   /**
-   * Pure deterministic balance delta calculator using BigInt minor units.
+   * Pure deterministic balance delta calculator using BigInt minor units and canonical UUID keys.
    */
   static computeBalanceDeltas(dto: CreateTransactionDto): Map<string, bigint> {
+    const accountId = normalizeUuid(dto.accountId);
+    const counterpartyAccountId = dto.counterpartyAccountId
+      ? normalizeUuid(dto.counterpartyAccountId)
+      : undefined;
+
     const amountMinor = parseMoneyToMinor(dto.amount);
     if (amountMinor <= 0n) {
       throw new BadRequestException('Transaction amount must be positive');
@@ -232,26 +295,26 @@ export class LedgerService {
       case TransactionType.INCOME:
       case TransactionType.INVESTMENT_REDEMPTION:
       case TransactionType.ADJUSTMENT:
-        deltas.set(dto.accountId, amountMinor);
+        deltas.set(accountId, amountMinor);
         break;
 
       case TransactionType.EXPENSE:
       case TransactionType.INVESTMENT_CONTRIBUTION:
-        deltas.set(dto.accountId, -amountMinor);
+        deltas.set(accountId, -amountMinor);
         break;
 
       case TransactionType.TRANSFER:
       case TransactionType.CREDIT_CARD_PAYMENT:
-        if (!dto.counterpartyAccountId) {
+        if (!counterpartyAccountId) {
           throw new BadRequestException(
             'Transfers and credit card payments require a counterpartyAccountId',
           );
         }
-        if (dto.counterpartyAccountId === dto.accountId) {
+        if (counterpartyAccountId === accountId) {
           throw new BadRequestException('counterpartyAccountId must differ from accountId');
         }
-        deltas.set(dto.accountId, -amountMinor);
-        deltas.set(dto.counterpartyAccountId, amountMinor);
+        deltas.set(accountId, -amountMinor);
+        deltas.set(counterpartyAccountId, amountMinor);
         break;
     }
 

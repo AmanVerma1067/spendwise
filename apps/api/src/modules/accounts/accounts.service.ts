@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   type AccountDto,
   AccountType,
@@ -9,46 +14,122 @@ import {
 } from '@spendwise/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
+import {
+  acquireIdempotencyLock,
+  canonicalJsonStringify,
+  normalizeUuid,
+} from '../../common/utils/uuid.util';
 import { DatabaseService } from '../../database/database.service';
-import { accounts, users } from '../../database/schema';
+import { accounts, idempotencyKeys, users } from '../../database/schema';
+import { sha256Hex } from '../auth/crypto.util';
 
 @Injectable()
 export class AccountsService {
   constructor(private readonly databaseService: DatabaseService) {}
 
-  async create(userId: string, dto: CreateAccountDto): Promise<AccountDto> {
-    if (dto.collateralFdAccountId) {
-      await this.assertValidCollateralFd(userId, dto.collateralFdAccountId);
-    }
-
+  async create(
+    userId: string,
+    dto: CreateAccountDto,
+    idempotencyKey?: string,
+  ): Promise<AccountDto> {
+    const canonicalUserId = normalizeUuid(userId);
     const normalizedOpening = formatMinorToMoney(parseMoneyToMinor(dto.openingBalance));
     const normalizedLimit = dto.creditLimit
       ? formatMinorToMoney(parseMoneyToMinor(dto.creditLimit))
       : null;
+    const canonicalCollateralId = dto.collateralFdAccountId
+      ? normalizeUuid(dto.collateralFdAccountId)
+      : undefined;
 
-    const [created] = await this.databaseService.db
-      .insert(accounts)
-      .values({
-        userId,
-        name: dto.name,
-        institutionName: dto.institutionName ?? null,
-        accountType: dto.accountType,
-        wallTag: dto.wallTag,
-        bucketType: dto.bucketType ?? null,
-        currency: dto.currency,
-        currentBalance: normalizedOpening,
-        creditLimit: normalizedLimit,
-        collateralFdAccountId: dto.collateralFdAccountId ?? null,
-        nomineeAdded: dto.nomineeAdded,
-        nomineeUpdatedAt: dto.nomineeAdded ? new Date() : null,
-      })
-      .returning();
+    const normalizedKey = idempotencyKey?.trim() || undefined;
+    const requestHash = normalizedKey
+      ? sha256Hex(
+          canonicalJsonStringify({
+            method: 'POST',
+            path: '/api/v1/accounts',
+            body: {
+              ...dto,
+              openingBalance: normalizedOpening,
+              creditLimit: normalizedLimit ?? undefined,
+              collateralFdAccountId: canonicalCollateralId,
+            },
+          }),
+        )
+      : undefined;
 
-    if (!created) {
-      throw new Error('Failed to create account');
-    }
+    return this.databaseService.db.transaction(async (tx) => {
+      if (normalizedKey && requestHash) {
+        await acquireIdempotencyLock(tx, canonicalUserId, normalizedKey);
+        const [existingKey] = await tx
+          .select()
+          .from(idempotencyKeys)
+          .where(
+            and(
+              eq(idempotencyKeys.userId, canonicalUserId),
+              eq(idempotencyKeys.idempotencyKey, normalizedKey),
+            ),
+          )
+          .limit(1);
 
-    return this.toDto(created);
+        if (existingKey) {
+          if (existingKey.expiresAt.getTime() <= Date.now()) {
+            await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.id, existingKey.id));
+          } else {
+            if (
+              existingKey.requestHash !== requestHash ||
+              existingKey.requestMethod !== 'POST' ||
+              existingKey.requestPath !== '/api/v1/accounts'
+            ) {
+              throw new ConflictException('Idempotency-Key reused with different request payload');
+            }
+            return existingKey.responseBody as AccountDto;
+          }
+        }
+      }
+
+      if (canonicalCollateralId) {
+        await this.assertValidCollateralFdInTx(tx, canonicalUserId, canonicalCollateralId);
+      }
+
+      const [created] = await tx
+        .insert(accounts)
+        .values({
+          userId: canonicalUserId,
+          name: dto.name,
+          institutionName: dto.institutionName ?? null,
+          accountType: dto.accountType,
+          wallTag: dto.wallTag,
+          bucketType: dto.bucketType ?? null,
+          currency: dto.currency,
+          currentBalance: normalizedOpening,
+          creditLimit: normalizedLimit,
+          collateralFdAccountId: canonicalCollateralId ?? null,
+          nomineeAdded: dto.nomineeAdded,
+          nomineeUpdatedAt: dto.nomineeAdded ? new Date() : null,
+        })
+        .returning();
+
+      if (!created) {
+        throw new Error('Failed to create account');
+      }
+
+      const result = this.toDto(created);
+
+      if (normalizedKey && requestHash) {
+        await tx.insert(idempotencyKeys).values({
+          userId: canonicalUserId,
+          idempotencyKey: normalizedKey,
+          requestMethod: 'POST',
+          requestPath: '/api/v1/accounts',
+          requestHash,
+          responseStatus: 201,
+          responseBody: result,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        });
+      }
+
+      return result;
+    });
   }
 
   async findAll(userId: string, includeArchived = false): Promise<AccountDto[]> {
@@ -226,11 +307,16 @@ export class AccountsService {
     };
   }
 
-  private async assertValidCollateralFd(userId: string, fdAccountId: string): Promise<void> {
-    const [fd] = await this.databaseService.db
+  private async assertValidCollateralFdInTx(
+    tx: Pick<DatabaseService['db'], 'select'>,
+    userId: string,
+    fdAccountId: string,
+  ): Promise<void> {
+    const [fd] = await tx
       .select()
       .from(accounts)
-      .where(and(eq(accounts.id, fdAccountId), eq(accounts.userId, userId)))
+      .where(and(eq(accounts.id, normalizeUuid(fdAccountId)), eq(accounts.userId, userId)))
+      .for('update')
       .limit(1);
 
     if (!fd || fd.isArchived) {
@@ -245,6 +331,10 @@ export class AccountsService {
         'collateralFdAccountId must reference a COLLATERAL_FD or FIXED_DEPOSIT account',
       );
     }
+  }
+
+  private async assertValidCollateralFd(userId: string, fdAccountId: string): Promise<void> {
+    return this.assertValidCollateralFdInTx(this.databaseService.db, userId, fdAccountId);
   }
 
   private toDto(row: typeof accounts.$inferSelect): AccountDto {

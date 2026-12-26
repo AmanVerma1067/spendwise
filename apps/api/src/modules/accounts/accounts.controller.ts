@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -10,7 +11,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   type AccountDto,
   type AccountSummaryDto,
@@ -32,12 +33,18 @@ export class AccountsController {
   constructor(private readonly accountsService: AccountsService) {}
 
   @Post()
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'Client-generated UUID preventing duplicate account creation on retry',
+  })
   @ApiOperation({ summary: 'Create a new account or credit card' })
   async create(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(CreateAccountSchema)) dto: CreateAccountDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<AccountDto> {
-    return this.accountsService.create(user.id, dto);
+    return this.accountsService.create(user.id, dto, idempotencyKey);
   }
 
   @Get()

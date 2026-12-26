@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   type CsvImportCommitResultDto,
   type CsvImportPreviewDto,
@@ -8,8 +13,13 @@ import {
 } from '@spendwise/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
+import {
+  acquireIdempotencyLock,
+  canonicalJsonStringify,
+  normalizeUuid,
+} from '../../common/utils/uuid.util';
 import { DatabaseService } from '../../database/database.service';
-import { accounts, transactions } from '../../database/schema';
+import { accounts, idempotencyKeys, transactions } from '../../database/schema';
 import { sha256Hex } from '../auth/crypto.util';
 
 @Injectable()
@@ -21,9 +31,11 @@ export class CsvImportService {
     accountId: string,
     csvContent: string,
   ): Promise<CsvImportPreviewDto> {
-    await this.assertOwnedAccount(userId, accountId);
+    const canonicalUserId = normalizeUuid(userId);
+    const canonicalAccountId = normalizeUuid(accountId);
+    await this.assertOwnedAccount(canonicalUserId, canonicalAccountId);
 
-    const parsed = CsvImportService.parseCsvRows(accountId, csvContent, new Set());
+    const parsed = CsvImportService.parseCsvRows(canonicalAccountId, csvContent, new Set());
     if (parsed.validRows.length === 0) {
       return parsed;
     }
@@ -34,8 +46,8 @@ export class CsvImportService {
       .from(transactions)
       .where(
         and(
-          eq(transactions.userId, userId),
-          eq(transactions.accountId, accountId),
+          eq(transactions.userId, canonicalUserId),
+          eq(transactions.accountId, canonicalAccountId),
           inArray(transactions.externalRefHash, hashes),
         ),
       );
@@ -56,7 +68,7 @@ export class CsvImportService {
     });
 
     return {
-      accountId,
+      accountId: canonicalAccountId,
       totalRows: parsed.totalRows,
       validRows: updatedValid,
       rejectedRows: parsed.rejectedRows,
@@ -68,15 +80,58 @@ export class CsvImportService {
     userId: string,
     accountId: string,
     csvContent: string,
+    idempotencyKey?: string,
   ): Promise<CsvImportCommitResultDto> {
-    const preview = await this.previewCsv(userId, accountId, csvContent);
+    const canonicalUserId = normalizeUuid(userId);
+    const canonicalAccountId = normalizeUuid(accountId);
+    const normalizedKey = idempotencyKey?.trim() || undefined;
+    const requestHash = normalizedKey
+      ? sha256Hex(
+          canonicalJsonStringify({
+            method: 'POST',
+            path: '/api/v1/documents/csv/commit',
+            body: { accountId: canonicalAccountId, csvContent },
+          }),
+        )
+      : undefined;
+
+    const preview = await this.previewCsv(canonicalUserId, canonicalAccountId, csvContent);
     const toImport = preview.validRows.filter((row) => !row.isDuplicate);
 
     return this.databaseService.db.transaction(async (tx) => {
+      if (normalizedKey && requestHash) {
+        await acquireIdempotencyLock(tx, canonicalUserId, normalizedKey);
+        const [existingKey] = await tx
+          .select()
+          .from(idempotencyKeys)
+          .where(
+            and(
+              eq(idempotencyKeys.userId, canonicalUserId),
+              eq(idempotencyKeys.idempotencyKey, normalizedKey),
+            ),
+          )
+          .limit(1);
+
+        if (existingKey) {
+          if (existingKey.expiresAt.getTime() <= Date.now()) {
+            await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.id, existingKey.id));
+          } else {
+            if (
+              existingKey.requestHash !== requestHash ||
+              existingKey.requestMethod !== 'POST' ||
+              existingKey.requestPath !== '/api/v1/documents/csv/commit'
+            ) {
+              throw new ConflictException('Idempotency-Key reused with different request payload');
+            }
+            return existingKey.responseBody as CsvImportCommitResultDto;
+          }
+        }
+      }
+
       const [acc] = await tx
         .select()
         .from(accounts)
-        .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+        .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
         .for('update')
         .limit(1);
 
@@ -88,61 +143,78 @@ export class CsvImportService {
         throw new BadRequestException(`Account "${acc.name}" is archived`);
       }
 
+      let result: CsvImportCommitResultDto;
       if (toImport.length === 0) {
-        return {
+        result = {
           importedCount: 0,
           skippedDuplicateCount: preview.duplicateCount,
           rejectedCount: preview.rejectedRows.length,
         };
+      } else {
+        // Target the partial unique index transactions_external_ref_uidx explicitly so
+        // unrelated constraint errors still fail loudly and roll back the entire batch.
+        const acceptedRows = await tx
+          .insert(transactions)
+          .values(
+            toImport.map((row) => ({
+              userId: canonicalUserId,
+              accountId: canonicalAccountId,
+              transactionType: row.transactionType as TransactionType,
+              amount: row.amount,
+              currency: row.currency,
+              occurredAt: new Date(row.occurredAt),
+              merchantRaw: row.description,
+              notes: row.referenceNo ? `CSV Ref: ${row.referenceNo}` : 'CSV Import v1',
+              externalRefHash: row.externalRefHash,
+            })),
+          )
+          .onConflictDoNothing({
+            target: [transactions.userId, transactions.accountId, transactions.externalRefHash],
+            where: sql`${transactions.externalRefHash} IS NOT NULL`,
+          })
+          .returning({
+            amount: transactions.amount,
+            transactionType: transactions.transactionType,
+          });
+
+        // Derive balance deltas strictly from rows PostgreSQL actually inserted.
+        let balanceDeltaMinor = 0n;
+        for (const row of acceptedRows) {
+          const amtMinor = parseMoneyToMinor(row.amount);
+          balanceDeltaMinor +=
+            row.transactionType === TransactionType.INCOME ? amtMinor : -amtMinor;
+        }
+
+        if (acceptedRows.length > 0 && balanceDeltaMinor !== 0n) {
+          const nextBalanceMinor = parseMoneyToMinor(acc.currentBalance) + balanceDeltaMinor;
+          await tx
+            .update(accounts)
+            .set({ currentBalance: formatMinorToMoney(nextBalanceMinor), updatedAt: new Date() })
+            .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)));
+        }
+
+        const conflictSkippedCount = toImport.length - acceptedRows.length;
+        result = {
+          importedCount: acceptedRows.length,
+          skippedDuplicateCount: preview.duplicateCount + conflictSkippedCount,
+          rejectedCount: preview.rejectedRows.length,
+        };
       }
 
-      // Target the partial unique index transactions_external_ref_uidx explicitly so
-      // unrelated constraint errors still fail loudly and roll back the entire batch.
-      const acceptedRows = await tx
-        .insert(transactions)
-        .values(
-          toImport.map((row) => ({
-            userId,
-            accountId,
-            transactionType: row.transactionType as TransactionType,
-            amount: row.amount,
-            currency: row.currency,
-            occurredAt: new Date(row.occurredAt),
-            merchantRaw: row.description,
-            notes: row.referenceNo ? `CSV Ref: ${row.referenceNo}` : 'CSV Import v1',
-            externalRefHash: row.externalRefHash,
-          })),
-        )
-        .onConflictDoNothing({
-          target: [transactions.userId, transactions.accountId, transactions.externalRefHash],
-          where: sql`${transactions.externalRefHash} IS NOT NULL`,
-        })
-        .returning({
-          amount: transactions.amount,
-          transactionType: transactions.transactionType,
+      if (normalizedKey && requestHash) {
+        await tx.insert(idempotencyKeys).values({
+          userId: canonicalUserId,
+          idempotencyKey: normalizedKey,
+          requestMethod: 'POST',
+          requestPath: '/api/v1/documents/csv/commit',
+          requestHash,
+          responseStatus: 201,
+          responseBody: result,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
         });
-
-      // Derive balance deltas strictly from rows PostgreSQL actually inserted.
-      let balanceDeltaMinor = 0n;
-      for (const row of acceptedRows) {
-        const amtMinor = parseMoneyToMinor(row.amount);
-        balanceDeltaMinor += row.transactionType === TransactionType.INCOME ? amtMinor : -amtMinor;
       }
 
-      if (acceptedRows.length > 0 && balanceDeltaMinor !== 0n) {
-        const nextBalanceMinor = parseMoneyToMinor(acc.currentBalance) + balanceDeltaMinor;
-        await tx
-          .update(accounts)
-          .set({ currentBalance: formatMinorToMoney(nextBalanceMinor), updatedAt: new Date() })
-          .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)));
-      }
-
-      const conflictSkippedCount = toImport.length - acceptedRows.length;
-      return {
-        importedCount: acceptedRows.length,
-        skippedDuplicateCount: preview.duplicateCount + conflictSkippedCount,
-        rejectedCount: preview.rejectedRows.length,
-      };
+      return result;
     });
   }
 
@@ -155,6 +227,7 @@ export class CsvImportService {
     csvContent: string,
     existingHashes: Set<string>,
   ): CsvImportPreviewDto {
+    const canonicalAccountId = normalizeUuid(accountId);
     const lines = csvContent
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -235,7 +308,7 @@ export class CsvImportService {
 
       const amount = formatMinorToMoney(parseMoneyToMinor(rawAmount));
       const externalRefHash = sha256Hex(
-        `${accountId}|${rawDate}|${referenceNo}|${amount}|${transactionType}|${description}`,
+        `${canonicalAccountId}|${rawDate}|${referenceNo}|${amount}|${transactionType}|${description}`,
       );
 
       validRows.push({
@@ -252,7 +325,7 @@ export class CsvImportService {
     }
 
     return {
-      accountId,
+      accountId: canonicalAccountId,
       totalRows: lines.length - 1,
       validRows,
       rejectedRows,

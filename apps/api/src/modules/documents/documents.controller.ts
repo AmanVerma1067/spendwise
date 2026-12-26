@@ -1,5 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   type CreatePresignedUploadDto,
   CreatePresignedUploadSchema,
@@ -61,11 +70,17 @@ export class DocumentsController {
   }
 
   @Post('csv/commit')
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'Client-generated UUID ensuring retry safety for CSV commits',
+  })
   @ApiOperation({ summary: 'Commit non-duplicate valid CSV rows atomically to ledger' })
   async commitCsv(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(CsvImportRequestSchema)) dto: CsvImportRequestDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<CsvImportCommitResultDto> {
-    return this.csvImportService.commitCsv(user.id, dto.accountId, dto.csvContent);
+    return this.csvImportService.commitCsv(user.id, dto.accountId, dto.csvContent, idempotencyKey);
   }
 }
