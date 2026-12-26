@@ -1,7 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
-  AccountType,
-  AccountWallTag,
   type CreateRecurringRuleDto,
   type CreditCardHealthDto,
   type CreditHealthDto,
@@ -11,6 +9,10 @@ import {
   type UpcomingObligationsDto,
 } from '@spendwise/shared';
 import { and, asc, eq, gte, lte } from 'drizzle-orm';
+import {
+  isCreditCardAccount,
+  splitCreditCardBalance,
+} from '../../common/utils/account-policy.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import { DatabaseService } from '../../database/database.service';
 import {
@@ -266,14 +268,10 @@ export class CreditService {
 
     for (const acc of input.accounts) {
       if (acc.isArchived) continue;
-      const isCard =
-        acc.accountType === AccountType.CREDIT_CARD_UNSECURED ||
-        acc.accountType === AccountType.CREDIT_CARD_FD_BACKED ||
-        acc.wallTag === AccountWallTag.CREDIT_LIABILITY;
-      if (!isCard) continue;
+      if (!isCreditCardAccount(acc)) continue;
 
       const balMinor = parseMoneyToMinor(acc.currentBalance);
-      const liabilityMinor = balMinor < 0n ? -balMinor : balMinor;
+      const liabilityMinor = splitCreditCardBalance(balMinor).liabilityMinor;
       const limitMinor = acc.creditLimit ? parseMoneyToMinor(acc.creditLimit) : null;
 
       const utilizationPct =
@@ -281,8 +279,9 @@ export class CreditService {
           ? Math.round((Number(liabilityMinor) / Number(limitMinor)) * 10000) / 100
           : null;
 
+      // Inclusive boundary: alert fires at >= configured threshold (e.g., 30.00%).
       const utilizationAlert =
-        utilizationPct !== null && utilizationPct > input.utilizationThresholdPct;
+        utilizationPct !== null && utilizationPct >= input.utilizationThresholdPct;
 
       cards.push({
         accountId: acc.id,

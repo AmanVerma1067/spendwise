@@ -13,6 +13,15 @@ import {
   type UpdateAccountDto,
 } from '@spendwise/shared';
 import { and, asc, eq } from 'drizzle-orm';
+import {
+  assertValidAccountClassification,
+  isCreditCardAccount,
+  isInvestmentAccount,
+  isLiquidEmergencyAccount,
+  isLockedCollateralAccount,
+  isLockedEpfAccount,
+  splitCreditCardBalance,
+} from '../../common/utils/account-policy.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import {
   acquireIdempotencyLock,
@@ -91,6 +100,15 @@ export class AccountsService {
         await this.assertValidCollateralFdInTx(tx, canonicalUserId, canonicalCollateralId);
       }
 
+      assertValidAccountClassification(
+        {
+          accountType: dto.accountType,
+          wallTag: dto.wallTag,
+          collateralFdAccountId: canonicalCollateralId ?? null,
+        },
+        { requireCollateralForSecuredCard: true },
+      );
+
       const [created] = await tx
         .insert(accounts)
         .values({
@@ -161,13 +179,56 @@ export class AccountsService {
   }
 
   async update(userId: string, accountId: string, dto: UpdateAccountDto): Promise<AccountDto> {
-    const existing = await this.findOne(userId, accountId);
+    const canonicalUserId = normalizeUuid(userId);
+    const canonicalAccountId = normalizeUuid(accountId);
+    const existing = await this.findOne(canonicalUserId, canonicalAccountId);
+
+    const nextCollateralId =
+      dto.collateralFdAccountId !== undefined
+        ? dto.collateralFdAccountId
+          ? normalizeUuid(dto.collateralFdAccountId)
+          : null
+        : existing.collateralFdAccountId;
+
+    if (nextCollateralId && nextCollateralId === canonicalAccountId) {
+      throw new BadRequestException('An account cannot reference itself as collateral');
+    }
+
+    assertValidAccountClassification(
+      {
+        accountType: existing.accountType,
+        wallTag: dto.wallTag ?? existing.wallTag,
+        collateralFdAccountId: nextCollateralId,
+      },
+      { requireCollateralForSecuredCard: true },
+    );
 
     if (dto.collateralFdAccountId) {
-      if (dto.collateralFdAccountId === accountId) {
-        throw new BadRequestException('An account cannot reference itself as collateral');
+      await this.assertValidCollateralFd(canonicalUserId, dto.collateralFdAccountId);
+    }
+
+    // Prevent retagging a pledged FD out of COLLATERAL_LOCKED while linked to an active secured card.
+    if (
+      dto.wallTag !== undefined &&
+      dto.wallTag !== AccountWallTag.COLLATERAL_LOCKED &&
+      existing.wallTag === AccountWallTag.COLLATERAL_LOCKED
+    ) {
+      const linked = await this.databaseService.db
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(
+          and(
+            eq(accounts.userId, canonicalUserId),
+            eq(accounts.collateralFdAccountId, canonicalAccountId),
+            eq(accounts.isArchived, false),
+          ),
+        )
+        .limit(1);
+      if (linked.length > 0) {
+        throw new BadRequestException(
+          'Cannot change wallTag of a collateral FD while linked to an active secured card',
+        );
       }
-      await this.assertValidCollateralFd(userId, dto.collateralFdAccountId);
     }
 
     const updatePayload: Partial<typeof accounts.$inferInsert> = {
@@ -184,7 +245,7 @@ export class AccountsService {
         : null;
     }
     if (dto.collateralFdAccountId !== undefined) {
-      updatePayload.collateralFdAccountId = dto.collateralFdAccountId;
+      updatePayload.collateralFdAccountId = nextCollateralId;
     }
     if (dto.nomineeAdded !== undefined && dto.nomineeAdded !== existing.nomineeAdded) {
       updatePayload.nomineeAdded = dto.nomineeAdded;
@@ -194,7 +255,7 @@ export class AccountsService {
     const [updated] = await this.databaseService.db
       .update(accounts)
       .set(updatePayload)
-      .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+      .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
       .returning();
 
     if (!updated) {
@@ -205,12 +266,32 @@ export class AccountsService {
   }
 
   async archive(userId: string, accountId: string): Promise<AccountDto> {
-    await this.findOne(userId, accountId);
+    const canonicalUserId = normalizeUuid(userId);
+    const canonicalAccountId = normalizeUuid(accountId);
+    await this.findOne(canonicalUserId, canonicalAccountId);
+
+    const linkedCard = await this.databaseService.db
+      .select({ id: accounts.id, name: accounts.name })
+      .from(accounts)
+      .where(
+        and(
+          eq(accounts.userId, canonicalUserId),
+          eq(accounts.collateralFdAccountId, canonicalAccountId),
+          eq(accounts.isArchived, false),
+        ),
+      )
+      .limit(1);
+
+    if (linkedCard.length > 0) {
+      throw new BadRequestException(
+        `Cannot archive collateral FD while linked to active secured card "${linkedCard[0]!.name}"`,
+      );
+    }
 
     const [archived] = await this.databaseService.db
       .update(accounts)
       .set({ isArchived: true, updatedAt: new Date() })
-      .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+      .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
       .returning();
 
     if (!archived) {
@@ -248,40 +329,44 @@ export class AccountsService {
     let lockedCollateralMinor = 0n;
     let investedMinor = 0n;
     let creditLiabilityMinor = 0n;
+    let creditSurplusMinor = 0n;
     let missingNomineeCount = 0;
 
-    for (const acc of items) {
-      const balMinor = parseMoneyToMinor(acc.currentBalance);
-      const isCreditCard =
-        acc.accountType === AccountType.CREDIT_CARD_UNSECURED ||
-        acc.accountType === AccountType.CREDIT_CARD_FD_BACKED ||
-        acc.wallTag === AccountWallTag.CREDIT_LIABILITY;
+    const reportingCurrency = defaultCurrency.trim().toUpperCase();
+    const activeItems = items.filter((acc) => !acc.isArchived);
 
-      if (!isCreditCard && !acc.nomineeAdded && acc.accountType !== AccountType.CASH_WALLET) {
+    for (const acc of activeItems) {
+      const isCard = isCreditCardAccount(acc);
+
+      if (!isCard && !acc.nomineeAdded && acc.accountType !== AccountType.CASH_WALLET) {
         missingNomineeCount += 1;
       }
 
-      if (isCreditCard) {
-        // Credit card balances stored negative (debt) or positive liability are summed as positive liability
-        const liability = balMinor < 0n ? -balMinor : balMinor;
-        creditLiabilityMinor += liability;
+      // Never silently aggregate unlike currencies under a single currency label.
+      if (acc.currency.trim().toUpperCase() !== reportingCurrency) {
         continue;
       }
 
-      if (
-        acc.accountType === AccountType.COLLATERAL_FD ||
-        acc.wallTag === AccountWallTag.COLLATERAL_LOCKED
-      ) {
+      const balMinor = parseMoneyToMinor(acc.currentBalance);
+
+      if (isCard) {
+        const { liabilityMinor, surplusMinor } = splitCreditCardBalance(balMinor);
+        creditLiabilityMinor += liabilityMinor;
+        creditSurplusMinor += surplusMinor;
+        continue;
+      }
+
+      if (isLockedCollateralAccount(acc)) {
         lockedCollateralMinor += balMinor;
         continue;
       }
 
-      if (acc.wallTag === AccountWallTag.INVESTMENTS) {
+      if (isInvestmentAccount(acc) || isLockedEpfAccount(acc)) {
         investedMinor += balMinor;
         continue;
       }
 
-      if (acc.wallTag === AccountWallTag.EMERGENCY_SHIELD) {
+      if (isLiquidEmergencyAccount(acc)) {
         emergencyShieldMinor += balMinor;
         liquidMinor += balMinor;
         continue;
@@ -292,17 +377,21 @@ export class AccountsService {
     }
 
     const netWorthMinor =
-      liquidMinor + lockedCollateralMinor + investedMinor - creditLiabilityMinor;
+      liquidMinor +
+      lockedCollateralMinor +
+      investedMinor +
+      creditSurplusMinor -
+      creditLiabilityMinor;
 
     return {
-      currency: defaultCurrency,
+      currency: reportingCurrency,
       liquidCash: formatMinorToMoney(liquidMinor),
       emergencyShieldCash: formatMinorToMoney(emergencyShieldMinor),
       lockedCollateral: formatMinorToMoney(lockedCollateralMinor),
       investedTotal: formatMinorToMoney(investedMinor),
       creditLiability: formatMinorToMoney(creditLiabilityMinor),
       netWorth: formatMinorToMoney(netWorthMinor),
-      activeAccountCount: items.length,
+      activeAccountCount: activeItems.length,
       missingNomineeCount,
     };
   }

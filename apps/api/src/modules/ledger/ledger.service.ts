@@ -13,6 +13,7 @@ import {
   TransactionType,
 } from '@spendwise/shared';
 import { and, asc, desc, eq, gte, inArray, lt, lte, or } from 'drizzle-orm';
+import { isCreditCardAccount } from '../../common/utils/account-policy.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import {
   acquireIdempotencyLock,
@@ -138,6 +139,24 @@ export class LedgerService {
     for (const acc of lockedAccounts) {
       if (acc.isArchived) {
         throw new BadRequestException(`Account "${acc.name}" is archived`);
+      }
+      if (acc.currency.trim().toUpperCase() !== canonicalDto.currency.toUpperCase()) {
+        throw new BadRequestException(
+          `Currency mismatch: transaction currency ${canonicalDto.currency} does not match account "${acc.name}" (${acc.currency.trim()})`,
+        );
+      }
+    }
+
+    if (canonicalDto.transactionType === TransactionType.CREDIT_CARD_PAYMENT) {
+      const sourceAcc = lockedById.get(canonicalDto.accountId)!;
+      const targetAcc = lockedById.get(canonicalDto.counterpartyAccountId!)!;
+      if (isCreditCardAccount(sourceAcc)) {
+        throw new BadRequestException('CREDIT_CARD_PAYMENT source account cannot be a credit card');
+      }
+      if (!isCreditCardAccount(targetAcc)) {
+        throw new BadRequestException(
+          'CREDIT_CARD_PAYMENT counterpartyAccountId must be a credit card account',
+        );
       }
     }
 

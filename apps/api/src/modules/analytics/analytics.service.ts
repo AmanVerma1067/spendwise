@@ -1,13 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import {
-  AccountType,
-  AccountWallTag,
   type CategorySpendDto,
   type MonthlySummaryDto,
   type SafeToSpendDto,
   TransactionType,
 } from '@spendwise/shared';
 import { and, eq, gte, lt } from 'drizzle-orm';
+import {
+  isCreditCardAccount,
+  isLiquidCheckingAccount,
+  isLiquidEmergencyAccount,
+  splitCreditCardBalance,
+} from '../../common/utils/account-policy.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import { DatabaseService } from '../../database/database.service';
 import { accounts, categories, transactions, users } from '../../database/schema';
@@ -190,19 +194,14 @@ export class AnalyticsService {
     for (const acc of accountRows) {
       if (acc.isArchived) continue;
       const balMinor = parseMoneyToMinor(acc.currentBalance);
-      const isCard =
-        acc.accountType === AccountType.CREDIT_CARD_UNSECURED ||
-        acc.accountType === AccountType.CREDIT_CARD_FD_BACKED ||
-        acc.wallTag === AccountWallTag.CREDIT_LIABILITY;
-
-      if (isCard) {
-        liabilityMinor += balMinor < 0n ? -balMinor : balMinor;
+      if (isCreditCardAccount(acc)) {
+        liabilityMinor += splitCreditCardBalance(balMinor).liabilityMinor;
         continue;
       }
 
-      if (acc.wallTag === AccountWallTag.INCOME_BILLS) {
+      if (isLiquidCheckingAccount(acc)) {
         checkingMinor += balMinor;
-      } else if (acc.wallTag === AccountWallTag.EMERGENCY_SHIELD) {
+      } else if (isLiquidEmergencyAccount(acc)) {
         emergencyMinor += balMinor;
       }
     }

@@ -1,7 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   AccountType,
-  AccountWallTag,
   type BucketDto,
   type BucketProgressDto,
   type CreateBucketDto,
@@ -17,6 +16,11 @@ import {
   type XirrResponseDto,
 } from '@spendwise/shared';
 import { and, asc, eq, gte } from 'drizzle-orm';
+import {
+  isInvestmentAccount,
+  isLiquidCheckingAccount,
+  isLiquidEmergencyAccount,
+} from '../../common/utils/account-policy.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import { DatabaseService } from '../../database/database.service';
 import { accounts, buckets, strategyProfiles, transactions, users } from '../../database/schema';
@@ -225,11 +229,11 @@ export class StrategyService {
       if (acc.isArchived) continue;
       const balMinor = parseMoneyToMinor(acc.currentBalance);
 
-      if (acc.wallTag === AccountWallTag.EMERGENCY_SHIELD) {
+      if (isLiquidEmergencyAccount(acc)) {
         emergencyCurrentMinor += balMinor;
-      } else if (acc.wallTag === AccountWallTag.INCOME_BILLS) {
+      } else if (isLiquidCheckingAccount(acc)) {
         liquidCheckingMinor += balMinor;
-      } else if (acc.wallTag === AccountWallTag.INVESTMENTS) {
+      } else if (isInvestmentAccount(acc)) {
         if (
           acc.accountType === AccountType.FIXED_DEPOSIT ||
           acc.accountType === AccountType.DEBT_FUND
