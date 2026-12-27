@@ -34,6 +34,18 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env): 
   if (isWeakOrPlaceholder(env.CRON_SECRET, 24)) {
     errors.push('CRON_SECRET must be set to a strong secret (>= 24 chars, non-placeholder)');
   }
+  if (!env.S3_ENDPOINT?.trim() || PLACEHOLDER_PATTERNS.some((p) => p.test(env.S3_ENDPOINT!))) {
+    errors.push('S3_ENDPOINT must be explicitly configured for production storage');
+  }
+  if (!env.S3_BUCKET?.trim() || PLACEHOLDER_PATTERNS.some((p) => p.test(env.S3_BUCKET!))) {
+    errors.push('S3_BUCKET must be explicitly configured for production storage');
+  }
+  if (isWeakOrPlaceholder(env.S3_ACCESS_KEY, 8)) {
+    errors.push('S3_ACCESS_KEY must be set to a non-placeholder production credential');
+  }
+  if (isWeakOrPlaceholder(env.S3_SECRET_KEY, 16)) {
+    errors.push('S3_SECRET_KEY must be set to a strong non-placeholder production credential');
+  }
 
   if (errors.length > 0) {
     throw new Error(`Invalid production configuration:\n- ${errors.join('\n- ')}`);

@@ -17,6 +17,7 @@ import {
 } from '@spendwise/shared';
 import { and, asc, eq, gte, lte } from 'drizzle-orm';
 import {
+  collectPledgedFdIds,
   isInvestmentAccount,
   isLiquidCheckingAccount,
   isLiquidEmergencyAccount,
@@ -26,9 +27,12 @@ import { DatabaseService } from '../../database/database.service';
 import { accounts, buckets, strategyProfiles, transactions, users } from '../../database/schema';
 
 export interface StrategyAccountInput {
+  id?: string;
   accountType: string;
   wallTag: string;
   bucketType: string | null;
+  collateralFdAccountId?: string | null;
+  currency?: string;
   currentBalance: string;
   isArchived: boolean;
 }
@@ -129,9 +133,12 @@ export class StrategyService {
         .limit(1),
       this.databaseService.db
         .select({
+          id: accounts.id,
           accountType: accounts.accountType,
           wallTag: accounts.wallTag,
           bucketType: accounts.bucketType,
+          collateralFdAccountId: accounts.collateralFdAccountId,
+          currency: accounts.currency,
           currentBalance: accounts.currentBalance,
           isArchived: accounts.isArchived,
         })
@@ -145,6 +152,7 @@ export class StrategyService {
       this.databaseService.db
         .select({
           amount: transactions.amount,
+          currency: transactions.currency,
           occurredAt: transactions.occurredAt,
         })
         .from(transactions)
@@ -159,24 +167,33 @@ export class StrategyService {
     ]);
 
     const lifeStageMode = profile?.lifeStageMode ?? LifeStageMode.STABILIZING_EARLY_CAREER;
-    const currency = profile?.currency.trim() ?? userRow?.defaultCurrency.trim() ?? 'INR';
+    const currency = (
+      profile?.currency.trim() ??
+      userRow?.defaultCurrency.trim() ??
+      'INR'
+    ).toUpperCase();
     const monthlySurvivalBaseline = profile?.monthlySurvivalBaseline ?? '0.00';
     const emergencyTargetMonths = profile?.emergencyTargetMonths ?? 6;
     const emiCeilingPct = profile ? Number(profile.emiCeilingPct) : 30;
     const creditUtilizationAlertPct = profile ? Number(profile.creditUtilizationAlertPct) : 30;
     const autoSweepMinThreshold = profile?.autoSweepMinThreshold ?? null;
 
+    const matchingAccounts = accountRows.filter(
+      (a) => a.currency.trim().toUpperCase() === currency,
+    );
+
     const bucketProgress = StrategyService.evaluateBucketProgress({
       lifeStageMode,
       monthlySurvivalBaseline,
       emergencyTargetMonths,
       autoSweepMinThreshold,
-      accounts: accountRows,
+      accounts: matchingAccounts,
       buckets: bucketRows.map((row) => this.toBucketDto(row)),
     });
 
     const monthlyIncomeTotals = new Map<string, bigint>();
     for (const row of incomeRows) {
+      if (row.currency.trim().toUpperCase() !== currency) continue;
       const month = row.occurredAt.toISOString().slice(0, 7);
       monthlyIncomeTotals.set(
         month,
@@ -227,15 +244,16 @@ export class StrategyService {
     let bucket2Minor = 0n;
     let bucket3Minor = 0n;
 
+    const pledgedFdIds = collectPledgedFdIds(input.accounts);
     for (const acc of input.accounts) {
       if (acc.isArchived) continue;
       const balMinor = parseMoneyToMinor(acc.currentBalance);
 
-      if (isLiquidEmergencyAccount(acc)) {
+      if (isLiquidEmergencyAccount(acc, pledgedFdIds)) {
         emergencyCurrentMinor += balMinor;
-      } else if (isLiquidCheckingAccount(acc)) {
+      } else if (isLiquidCheckingAccount(acc, pledgedFdIds)) {
         liquidCheckingMinor += balMinor;
-      } else if (isInvestmentAccount(acc)) {
+      } else if (isInvestmentAccount(acc, pledgedFdIds)) {
         if (
           acc.accountType === AccountType.FIXED_DEPOSIT ||
           acc.accountType === AccountType.DEBT_FUND

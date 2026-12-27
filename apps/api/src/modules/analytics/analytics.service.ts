@@ -7,6 +7,7 @@ import {
 } from '@spendwise/shared';
 import { and, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import {
+  collectPledgedFdIds,
   isCreditCardAccount,
   isLiquidCheckingAccount,
   isLiquidEmergencyAccount,
@@ -30,8 +31,10 @@ export interface SummaryCategoryInput {
 }
 
 export interface SafeToSpendAccountInput {
+  id?: string;
   accountType: string;
   wallTag: string;
+  collateralFdAccountId?: string | null;
   currentBalance: string;
   isArchived: boolean;
 }
@@ -62,7 +65,8 @@ export class AnalyticsService {
       this.databaseService.db
         .select({
           transactionType: transactions.transactionType,
-          amount: sql<string>`COALESCE(SUM(${transactions.amount}), 0)::numeric(18,2)::text`,
+          // Keep PostgreSQL's unbounded numeric sum as text so sums > NUMERIC(18,2) never overflow.
+          amount: sql<string>`COALESCE(SUM(${transactions.amount}), 0)::text`,
           categoryId: transactions.categoryId,
         })
         .from(transactions)
@@ -111,8 +115,10 @@ export class AnalyticsService {
         .limit(1),
       this.databaseService.db
         .select({
+          id: accounts.id,
           accountType: accounts.accountType,
           wallTag: accounts.wallTag,
+          collateralFdAccountId: accounts.collateralFdAccountId,
           currentBalance: accounts.currentBalance,
           currency: accounts.currency,
           isArchived: accounts.isArchived,
@@ -120,9 +126,10 @@ export class AnalyticsService {
         .from(accounts)
         .where(and(eq(accounts.userId, userId), eq(accounts.isArchived, false))),
       // Upcoming unpaid recurring obligations due before end of current UTC month.
-      // Already-posted rules have already advanced nextDueAt past this month, preventing double reservation.
+      // Only deduct obligations funded from liquid INCOME_BILLS checking accounts.
       this.databaseService.db
         .select({
+          accountId: recurringRules.accountId,
           amount: recurringRules.amount,
           currency: recurringRules.currency,
           transactionType: recurringRules.transactionType,
@@ -138,9 +145,20 @@ export class AnalyticsService {
     ]);
 
     const currency = userRow?.defaultCurrency.trim() ?? 'INR';
+    const matchingAccounts = accountRows.filter(
+      (a) => a.currency.trim().toUpperCase() === currency.toUpperCase(),
+    );
+    const pledgedFdIds = collectPledgedFdIds(matchingAccounts);
+    const checkingAccountIds = new Set(
+      matchingAccounts
+        .filter((a) => isLiquidCheckingAccount(a, pledgedFdIds))
+        .map((a) => a.id.trim().toLowerCase()),
+    );
+
     let upcomingUnpaidMinor = 0n;
     for (const rule of dueRuleRows) {
       if (rule.currency.trim().toUpperCase() !== currency.toUpperCase()) continue;
+      if (!checkingAccountIds.has(rule.accountId.trim().toLowerCase())) continue;
       if (
         rule.transactionType === TransactionType.EXPENSE ||
         rule.transactionType === TransactionType.CREDIT_CARD_PAYMENT
@@ -148,10 +166,6 @@ export class AnalyticsService {
         upcomingUnpaidMinor += parseMoneyToMinor(rule.amount);
       }
     }
-
-    const matchingAccounts = accountRows.filter(
-      (a) => a.currency.trim().toUpperCase() === currency.toUpperCase(),
-    );
 
     return AnalyticsService.computeSafeToSpend(
       asOfDate,
@@ -241,6 +255,7 @@ export class AnalyticsService {
     let emergencyMinor = 0n;
     let liabilityMinor = 0n;
 
+    const pledgedFdIds = collectPledgedFdIds(accountRows);
     for (const acc of accountRows) {
       if (acc.isArchived) continue;
       const balMinor = parseMoneyToMinor(acc.currentBalance);
@@ -249,9 +264,9 @@ export class AnalyticsService {
         continue;
       }
 
-      if (isLiquidCheckingAccount(acc)) {
+      if (isLiquidCheckingAccount(acc, pledgedFdIds)) {
         checkingMinor += balMinor;
-      } else if (isLiquidEmergencyAccount(acc)) {
+      } else if (isLiquidEmergencyAccount(acc, pledgedFdIds)) {
         emergencyMinor += balMinor;
       }
     }

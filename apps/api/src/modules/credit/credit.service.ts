@@ -86,7 +86,12 @@ export class CreditService {
             conditionalBonus: salaryRecords.conditionalBonus,
           })
           .from(salaryRecords)
-          .where(eq(salaryRecords.userId, canonicalUserId))
+          .where(
+            and(
+              eq(salaryRecords.userId, canonicalUserId),
+              lte(salaryRecords.payMonth, now.toISOString().slice(0, 10)),
+            ),
+          )
           .orderBy(desc(salaryRecords.payMonth))
           .limit(1),
         // Bound income window to [now - 30d, now] so future-dated entries never inflate EMI affordability.
@@ -441,9 +446,13 @@ export class CreditService {
           ? Math.round((Number(liabilityMinor) / Number(limitMinor)) * 10000) / 100
           : null;
 
-      // Inclusive boundary: alert fires at >= configured threshold (e.g., 30.00%).
+      // Compare exact integer ratios (basis points) before display rounding so 299.99/1000.00
+      // does not prematurely trigger a 30.00% alert.
+      const thresholdBps = BigInt(Math.round(input.utilizationThresholdPct * 100));
       const utilizationAlert =
-        utilizationPct !== null && utilizationPct >= input.utilizationThresholdPct;
+        limitMinor !== null &&
+        limitMinor > 0n &&
+        liabilityMinor * 10000n >= limitMinor * thresholdBps;
 
       cards.push({
         accountId: acc.id,
@@ -481,8 +490,10 @@ export class CreditService {
           ) / 100
         : 0;
 
+    const emiCeilingBps = BigInt(Math.round(input.emiCeilingPct * 100));
     const emiCeilingAlert =
-      input.monthlyGuaranteedIncomeMinor > 0n && emiRatioPct >= input.emiCeilingPct;
+      input.monthlyGuaranteedIncomeMinor > 0n &&
+      monthlyEmiMinor * 10000n >= input.monthlyGuaranteedIncomeMinor * emiCeilingBps;
 
     return {
       currency: input.currency,

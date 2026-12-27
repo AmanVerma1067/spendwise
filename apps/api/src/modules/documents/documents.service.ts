@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type {
   CreatePresignedUploadDto,
@@ -91,6 +96,8 @@ export class DocumentsService {
       throw new NotFoundException('Document not found');
     }
 
+    await this.verifyStoredObject(doc.s3Key, doc.sizeBytes);
+
     const downloadUrl = createS3PresignedUrl(
       'GET',
       doc.s3Key,
@@ -103,6 +110,31 @@ export class DocumentsService {
       downloadUrl,
       expiresInSeconds: this.expirySeconds,
     };
+  }
+
+  private async verifyStoredObject(s3Key: string, expectedSizeBytes: number): Promise<void> {
+    const headUrl = createS3PresignedUrl('HEAD', s3Key, this.presignConfig, 60);
+    let res: Response;
+    try {
+      res = await fetch(headUrl, { method: 'HEAD', signal: AbortSignal.timeout(5000) });
+    } catch {
+      throw new ServiceUnavailableException('Document storage is currently unavailable');
+    }
+    if (res.status === 404) {
+      throw new NotFoundException('Uploaded document object was not found in storage');
+    }
+    if (!res.ok) {
+      throw new ServiceUnavailableException('Unable to verify stored document metadata');
+    }
+    const contentLengthHeader = res.headers.get('content-length');
+    if (contentLengthHeader !== null) {
+      const actualSize = Number(contentLengthHeader);
+      if (Number.isFinite(actualSize) && actualSize !== expectedSizeBytes) {
+        throw new BadRequestException(
+          `Stored document size mismatch: expected ${expectedSizeBytes} bytes, found ${actualSize} bytes`,
+        );
+      }
+    }
   }
 
   private toDto(row: typeof documents.$inferSelect): DocumentDto {

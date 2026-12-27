@@ -25,16 +25,21 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const previewSeqRef = useRef(0);
+  const fileSeqRef = useRef(0);
+  const commitKeyRef = useRef<string | null>(null);
 
   const selectedAccountId = accountId || accounts[0]?.id || '';
   const counterpartyOptions = accounts.filter((acc) => acc.id !== selectedAccountId);
 
   function invalidatePreview(): void {
     previewSeqRef.current += 1;
+    commitKeyRef.current = null;
     setPreview(null);
     setDecisions({});
     setResult(null);
     setError(null);
+    // Immediately clear busy so switching accounts during an in-flight preview never locks the button.
+    setBusy(false);
   }
 
   function handleAccountChange(nextAccountId: string): void {
@@ -45,9 +50,13 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>): Promise<void> {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    setCsvContent(text);
+    const seq = ++fileSeqRef.current;
     invalidatePreview();
+    const text = await file.text();
+    if (seq !== fileSeqRef.current) {
+      return;
+    }
+    setCsvContent(text);
   }
 
   async function handlePreview(): Promise<void> {
@@ -121,9 +130,13 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
     }
 
     setBusy(true);
+    if (!commitKeyRef.current) {
+      commitKeyRef.current = crypto.randomUUID();
+    }
     try {
       const data = await apiFetch<CsvImportCommitResultDto>('/documents/csv/commit', {
         method: 'POST',
+        idempotencyKey: commitKeyRef.current,
         body: JSON.stringify({
           accountId: preview.accountId,
           csvContent,
@@ -131,7 +144,6 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
           rowDecisions,
         }),
       });
-      setResult(data);
       invalidatePreview();
       setResult(data);
       window.dispatchEvent(new Event('spendwise-ledger-changed'));
@@ -246,7 +258,8 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
                         <select
                           aria-label={`Classification for row ${row.rowNumber}`}
                           value={txType}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            commitKeyRef.current = null;
                             setDecisions((prev) => ({
                               ...prev,
                               [row.rowNumber]: {
@@ -256,12 +269,16 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
                                   prev[row.rowNumber]?.counterpartyAccountId ?? '',
                                 skip: prev[row.rowNumber]?.skip ?? false,
                               },
-                            }))
-                          }
+                            }));
+                          }}
                           className="rounded-lg border border-[var(--surface-border)] bg-[var(--surface-card)] px-2 py-1 text-xs"
                         >
-                          <option value={TransactionType.EXPENSE}>Expense</option>
-                          <option value={TransactionType.INCOME}>Income</option>
+                          {row.direction !== 'CREDIT' && (
+                            <option value={TransactionType.EXPENSE}>Expense</option>
+                          )}
+                          {row.direction !== 'DEBIT' && (
+                            <option value={TransactionType.INCOME}>Income</option>
+                          )}
                           <option value={TransactionType.TRANSFER}>Transfer</option>
                           <option value={TransactionType.CREDIT_CARD_PAYMENT}>
                             Credit Card Payment
