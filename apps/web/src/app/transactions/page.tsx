@@ -9,6 +9,7 @@ import {
   type TransactionDto,
   TransactionType,
 } from '@spendwise/shared';
+import { StatementImport } from '@/components/StatementImport';
 import { CsvImportPanel } from '@/components/CsvImportPanel';
 import { ApiClientError, apiFetch, getStoredUser } from '@/lib/api-client';
 
@@ -260,7 +261,15 @@ export default function TransactionsPage(): React.ReactElement {
         )}
       </section>
 
-      {accounts.length > 0 && <CsvImportPanel accounts={accounts} />}
+      {accounts.length > 0 && (
+        <>
+          <StatementImport accounts={accounts} />
+          <details>
+            <summary className="cursor-pointer text-sm">Legacy CSV preview</summary>
+            <CsvImportPanel accounts={accounts} />
+          </details>
+        </>
+      )}
     </div>
   );
 }
