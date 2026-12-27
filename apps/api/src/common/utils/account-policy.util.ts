@@ -2,9 +2,27 @@ import { BadRequestException } from '@nestjs/common';
 import { AccountType, AccountWallTag } from '@spendwise/shared';
 
 export interface AccountPolicyShape {
+  id?: string;
   accountType: string;
   wallTag: string;
   collateralFdAccountId?: string | null;
+}
+
+export function collectPledgedFdIds(
+  items: ReadonlyArray<{
+    accountType: string;
+    collateralFdAccountId?: string | null;
+    isArchived?: boolean;
+  }>,
+): Set<string> {
+  const pledged = new Set<string>();
+  for (const acc of items) {
+    if (acc.isArchived) continue;
+    if (acc.accountType === AccountType.CREDIT_CARD_FD_BACKED && acc.collateralFdAccountId) {
+      pledged.add(acc.collateralFdAccountId.trim().toLowerCase());
+    }
+  }
+  return pledged;
 }
 
 export function isCreditCardAccount(acc: AccountPolicyShape): boolean {
@@ -15,39 +33,57 @@ export function isCreditCardAccount(acc: AccountPolicyShape): boolean {
   );
 }
 
-export function isLockedCollateralAccount(acc: AccountPolicyShape): boolean {
-  return (
+export function isLockedCollateralAccount(
+  acc: AccountPolicyShape,
+  pledgedFdIds?: ReadonlySet<string>,
+): boolean {
+  if (
     acc.accountType === AccountType.COLLATERAL_FD ||
     acc.wallTag === AccountWallTag.COLLATERAL_LOCKED
-  );
+  ) {
+    return true;
+  }
+  if (acc.id && pledgedFdIds?.has(acc.id.trim().toLowerCase())) {
+    return true;
+  }
+  return false;
 }
 
 export function isLockedEpfAccount(acc: AccountPolicyShape): boolean {
   return acc.accountType === AccountType.RETIREMENT_EPF;
 }
 
-export function isLiquidEmergencyAccount(acc: AccountPolicyShape): boolean {
+export function isLiquidEmergencyAccount(
+  acc: AccountPolicyShape,
+  pledgedFdIds?: ReadonlySet<string>,
+): boolean {
   return (
     !isCreditCardAccount(acc) &&
-    !isLockedCollateralAccount(acc) &&
+    !isLockedCollateralAccount(acc, pledgedFdIds) &&
     !isLockedEpfAccount(acc) &&
     acc.wallTag === AccountWallTag.EMERGENCY_SHIELD
   );
 }
 
-export function isLiquidCheckingAccount(acc: AccountPolicyShape): boolean {
+export function isLiquidCheckingAccount(
+  acc: AccountPolicyShape,
+  pledgedFdIds?: ReadonlySet<string>,
+): boolean {
   return (
     !isCreditCardAccount(acc) &&
-    !isLockedCollateralAccount(acc) &&
+    !isLockedCollateralAccount(acc, pledgedFdIds) &&
     !isLockedEpfAccount(acc) &&
     acc.wallTag === AccountWallTag.INCOME_BILLS
   );
 }
 
-export function isInvestmentAccount(acc: AccountPolicyShape): boolean {
+export function isInvestmentAccount(
+  acc: AccountPolicyShape,
+  pledgedFdIds?: ReadonlySet<string>,
+): boolean {
   return (
     !isCreditCardAccount(acc) &&
-    !isLockedCollateralAccount(acc) &&
+    !isLockedCollateralAccount(acc, pledgedFdIds) &&
     acc.wallTag === AccountWallTag.INVESTMENTS
   );
 }
@@ -68,7 +104,7 @@ export function splitCreditCardBalance(balMinor: bigint): {
 }
 
 /**
- * Enforces one consistent account-type <-> wall-tag policy across create and update.
+ * Enforces one consistent account-type <-> wall-tag <-> collateral policy across create and update.
  */
 export function assertValidAccountClassification(
   acc: AccountPolicyShape,
@@ -85,7 +121,13 @@ export function assertValidAccountClassification(
   }
   if (!isCardType && acc.wallTag === AccountWallTag.CREDIT_LIABILITY) {
     throw new BadRequestException(
-      `Only credit card account types may use wallTag CREDIT_LIABILITY`,
+      'Only credit card account types may use wallTag CREDIT_LIABILITY',
+    );
+  }
+
+  if (acc.collateralFdAccountId && acc.accountType !== AccountType.CREDIT_CARD_FD_BACKED) {
+    throw new BadRequestException(
+      'collateralFdAccountId may only be set on CREDIT_CARD_FD_BACKED accounts',
     );
   }
 

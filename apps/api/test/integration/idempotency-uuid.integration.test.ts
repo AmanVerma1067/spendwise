@@ -10,6 +10,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { AccountType, AccountWallTag, TransactionType } from '@spendwise/shared';
 import type { Pool } from 'pg';
 import { AccountsService } from '../../src/modules/accounts/accounts.service';
+import { sha256Hex } from '../../src/modules/auth/crypto.util';
 import { CsvImportService } from '../../src/modules/documents/csv-import.service';
 import { LedgerService } from '../../src/modules/ledger/ledger.service';
 import {
@@ -124,8 +125,24 @@ describe('Canonical UUID & serialized idempotency PostgreSQL integration', () =>
         'txn_date,description,reference_no,debit_amount,credit_amount,currency',
         '2026-11-03,Tea,U1,5.00,,INR',
       ].join('\n');
-      const r1 = await csv.commitCsv(userId, checkingId, sample);
-      const r2 = await csv.commitCsv(userId.toUpperCase(), checkingId.toUpperCase(), sample);
+      const r1 = await csv.commitCsv(userId, checkingId, sample, undefined, {
+        previewDigest: CsvImportService.computePreviewDigest(userId, checkingId, sample),
+        rowDecisions: [{ rowNumber: 2, transactionType: TransactionType.EXPENSE }],
+      });
+      const r2 = await csv.commitCsv(
+        userId.toUpperCase(),
+        checkingId.toUpperCase(),
+        sample,
+        undefined,
+        {
+          previewDigest: CsvImportService.computePreviewDigest(
+            userId.toUpperCase(),
+            checkingId.toUpperCase(),
+            sample,
+          ),
+          rowDecisions: [{ rowNumber: 2, transactionType: TransactionType.EXPENSE }],
+        },
+      );
       assert.equal(r1.importedCount, 1);
       assert.equal(r2.importedCount, 0);
       assert.equal(r2.skippedDuplicateCount, 1);
@@ -247,6 +264,60 @@ describe('Canonical UUID & serialized idempotency PostgreSQL integration', () =>
       assert.equal(countRes.rows[0]!.cnt, '1');
     } finally {
       await Promise.allSettled([dbSvc1.onModuleDestroy(), dbSvc2.onModuleDestroy()]);
+    }
+  });
+
+  it('replays unexpired legacy JSON.stringify idempotency hashes instead of returning 409', async () => {
+    const { userId, checkingId } = await seedUserWithAccounts();
+    const dbSvc = createIsolatedDatabaseService(testDbUrl, `sw_leg_${randomUUID().slice(0, 8)}`);
+    const ledger = new LedgerService(dbSvc);
+
+    try {
+      const legacyKey = `legacy-${randomUUID()}`;
+      const dto = {
+        accountId: checkingId,
+        transactionType: TransactionType.EXPENSE,
+        amount: '12.00',
+        currency: 'INR' as const,
+        occurredAt: '2026-11-08T10:00:00.000Z',
+      };
+      const legacyHash = sha256Hex(
+        JSON.stringify({
+          method: 'POST',
+          path: '/api/v1/transactions',
+          body: dto,
+        }),
+      );
+      const cachedTxId = randomUUID();
+      await observerPool.query(
+        `INSERT INTO idempotency_keys (user_id, idempotency_key, request_method, request_path, request_hash, response_status, response_body, expires_at)
+         VALUES ($1, $2, 'POST', '/api/v1/transactions', $3, 201, $4::jsonb, NOW() + interval '1 day')`,
+        [
+          userId,
+          legacyKey,
+          legacyHash,
+          JSON.stringify({
+            id: cachedTxId,
+            userId,
+            accountId: checkingId,
+            counterpartyAccountId: null,
+            categoryId: null,
+            transactionType: 'EXPENSE',
+            amount: '12.00',
+            currency: 'INR',
+            occurredAt: dto.occurredAt,
+            merchantRaw: null,
+            notes: null,
+            createdAt: dto.occurredAt,
+            updatedAt: dto.occurredAt,
+          }),
+        ],
+      );
+
+      const replayed = await ledger.createTransaction(userId, dto, legacyKey);
+      assert.equal(replayed.id, cachedTxId);
+    } finally {
+      await dbSvc.onModuleDestroy();
     }
   });
 });

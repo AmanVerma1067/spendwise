@@ -161,3 +161,75 @@ test('credit utilization alert fires inclusively at exact 30.00% boundary', () =
   assert.equal(health.cards[0]!.utilizationPct, 30);
   assert.equal(health.cards[0]!.utilizationAlert, true);
 });
+
+test('credit utilization alert uses exact integer ratio so 299.99/1000.00 does not fire 30% alert', () => {
+  const health = CreditService.computeCreditHealth({
+    currency: 'INR',
+    utilizationThresholdPct: 30,
+    emiCeilingPct: 30,
+    monthlyGuaranteedIncomeMinor: 10000000n,
+    accounts: [
+      {
+        id: 'cc-border',
+        name: 'Border Card',
+        accountType: AccountType.CREDIT_CARD_UNSECURED,
+        wallTag: AccountWallTag.CREDIT_LIABILITY,
+        currency: 'INR',
+        currentBalance: '-299.99',
+        creditLimit: '1000.00',
+        isArchived: false,
+      },
+    ],
+    emiRules: [],
+  });
+  assert.equal(health.cards[0]!.utilizationAlert, false);
+});
+
+test('legacy ordinary FD actively pledged by a secured card is locked across summary, safe-to-spend, and strategy', () => {
+  const pledgedFd = acct({
+    id: '22222222-2222-4222-8222-222222222222',
+    accountType: AccountType.FIXED_DEPOSIT,
+    wallTag: AccountWallTag.EMERGENCY_SHIELD,
+    currentBalance: '900.00',
+  });
+  const securedCard = acct({
+    id: '33333333-3333-4333-8333-333333333333',
+    accountType: AccountType.CREDIT_CARD_FD_BACKED,
+    wallTag: AccountWallTag.CREDIT_LIABILITY,
+    collateralFdAccountId: pledgedFd.id,
+    currentBalance: '0.00',
+    creditLimit: '900.00',
+  });
+
+  const summary = AccountsService.computeSummary([pledgedFd, securedCard], 'INR');
+  assert.equal(summary.emergencyShieldCash, '0.00');
+  assert.equal(summary.lockedCollateral, '900.00');
+
+  const safe = AnalyticsService.computeSafeToSpend(new Date('2026-12-01T00:00:00.000Z'), 'INR', [
+    pledgedFd,
+    securedCard,
+  ]);
+  assert.equal(safe.emergencyShieldBalance, '0.00');
+
+  const strategy = StrategyService.evaluateBucketProgress({
+    lifeStageMode: 'STABILIZING_EARLY_CAREER',
+    monthlySurvivalBaseline: '1000.00',
+    emergencyTargetMonths: 3,
+    autoSweepMinThreshold: null,
+    accounts: [pledgedFd, securedCard],
+    buckets: [],
+  });
+  assert.equal(strategy.bucket1Current, '0.00');
+});
+
+test('account policy rejects collateralFdAccountId on non-secured-card account types', () => {
+  assert.throws(
+    () =>
+      assertValidAccountClassification({
+        accountType: AccountType.BANK_CHECKING,
+        wallTag: AccountWallTag.INCOME_BILLS,
+        collateralFdAccountId: '22222222-2222-4222-8222-222222222222',
+      }),
+    BadRequestException,
+  );
+});

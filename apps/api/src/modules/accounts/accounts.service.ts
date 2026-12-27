@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   type AccountDto,
   AccountType,
@@ -12,9 +7,10 @@ import {
   type CreateAccountDto,
   type UpdateAccountDto,
 } from '@spendwise/shared';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import {
   assertValidAccountClassification,
+  collectPledgedFdIds,
   isCreditCardAccount,
   isInvestmentAccount,
   isLiquidEmergencyAccount,
@@ -22,15 +18,11 @@ import {
   isLockedEpfAccount,
   splitCreditCardBalance,
 } from '../../common/utils/account-policy.util';
+import { claimIdempotency, storeIdempotencyResponse } from '../../common/utils/idempotency.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
-import {
-  acquireIdempotencyLock,
-  canonicalJsonStringify,
-  normalizeUuid,
-} from '../../common/utils/uuid.util';
+import { normalizeUuid } from '../../common/utils/uuid.util';
 import { DatabaseService } from '../../database/database.service';
-import { accounts, idempotencyKeys, users } from '../../database/schema';
-import { sha256Hex } from '../auth/crypto.util';
+import { accounts, users } from '../../database/schema';
 
 @Injectable()
 export class AccountsService {
@@ -50,54 +42,21 @@ export class AccountsService {
       ? normalizeUuid(dto.collateralFdAccountId)
       : undefined;
 
-    const normalizedKey = idempotencyKey?.trim() || undefined;
-    const requestHash = normalizedKey
-      ? sha256Hex(
-          canonicalJsonStringify({
-            method: 'POST',
-            path: '/api/v1/accounts',
-            body: {
-              ...dto,
-              openingBalance: normalizedOpening,
-              creditLimit: normalizedLimit ?? undefined,
-              collateralFdAccountId: canonicalCollateralId,
-            },
-          }),
-        )
-      : undefined;
-
     return this.databaseService.db.transaction(async (tx) => {
-      if (normalizedKey && requestHash) {
-        await acquireIdempotencyLock(tx, canonicalUserId, normalizedKey);
-        const [existingKey] = await tx
-          .select()
-          .from(idempotencyKeys)
-          .where(
-            and(
-              eq(idempotencyKeys.userId, canonicalUserId),
-              eq(idempotencyKeys.idempotencyKey, normalizedKey),
-            ),
-          )
-          .limit(1);
-
-        if (existingKey) {
-          if (existingKey.expiresAt.getTime() <= Date.now()) {
-            await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.id, existingKey.id));
-          } else {
-            if (
-              existingKey.requestHash !== requestHash ||
-              existingKey.requestMethod !== 'POST' ||
-              existingKey.requestPath !== '/api/v1/accounts'
-            ) {
-              throw new ConflictException('Idempotency-Key reused with different request payload');
-            }
-            return existingKey.responseBody as AccountDto;
-          }
-        }
-      }
-
-      if (canonicalCollateralId) {
-        await this.assertValidCollateralFdInTx(tx, canonicalUserId, canonicalCollateralId);
+      const claim = await claimIdempotency<AccountDto>(tx, {
+        userId: canonicalUserId,
+        idempotencyKey,
+        method: 'POST',
+        path: '/api/v1/accounts',
+        body: {
+          ...dto,
+          openingBalance: normalizedOpening,
+          creditLimit: normalizedLimit ?? undefined,
+          collateralFdAccountId: canonicalCollateralId,
+        },
+      });
+      if (claim?.replayed) {
+        return claim.replayed;
       }
 
       assertValidAccountClassification(
@@ -108,6 +67,10 @@ export class AccountsService {
         },
         { requireCollateralForSecuredCard: true },
       );
+
+      if (canonicalCollateralId) {
+        await this.assertValidCollateralFdInTx(tx, canonicalUserId, canonicalCollateralId);
+      }
 
       const [created] = await tx
         .insert(accounts)
@@ -132,28 +95,16 @@ export class AccountsService {
       }
 
       const result = this.toDto(created);
-
-      if (normalizedKey && requestHash) {
-        await tx.insert(idempotencyKeys).values({
-          userId: canonicalUserId,
-          idempotencyKey: normalizedKey,
-          requestMethod: 'POST',
-          requestPath: '/api/v1/accounts',
-          requestHash,
-          responseStatus: 201,
-          responseBody: result,
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        });
-      }
-
+      await storeIdempotencyResponse(tx, canonicalUserId, claim, 201, result);
       return result;
     });
   }
 
   async findAll(userId: string, includeArchived = false): Promise<AccountDto[]> {
+    const canonicalUserId = normalizeUuid(userId);
     const condition = includeArchived
-      ? eq(accounts.userId, userId)
-      : and(eq(accounts.userId, userId), eq(accounts.isArchived, false));
+      ? eq(accounts.userId, canonicalUserId)
+      : and(eq(accounts.userId, canonicalUserId), eq(accounts.isArchived, false));
 
     const rows = await this.databaseService.db
       .select()
@@ -168,7 +119,9 @@ export class AccountsService {
     const [row] = await this.databaseService.db
       .select()
       .from(accounts)
-      .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+      .where(
+        and(eq(accounts.id, normalizeUuid(accountId)), eq(accounts.userId, normalizeUuid(userId))),
+      )
       .limit(1);
 
     if (!row) {
@@ -181,40 +134,138 @@ export class AccountsService {
   async update(userId: string, accountId: string, dto: UpdateAccountDto): Promise<AccountDto> {
     const canonicalUserId = normalizeUuid(userId);
     const canonicalAccountId = normalizeUuid(accountId);
-    const existing = await this.findOne(canonicalUserId, canonicalAccountId);
-
-    const nextCollateralId =
+    const requestedCollateralId =
       dto.collateralFdAccountId !== undefined
         ? dto.collateralFdAccountId
           ? normalizeUuid(dto.collateralFdAccountId)
           : null
-        : existing.collateralFdAccountId;
+        : undefined;
 
-    if (nextCollateralId && nextCollateralId === canonicalAccountId) {
+    if (requestedCollateralId && requestedCollateralId === canonicalAccountId) {
       throw new BadRequestException('An account cannot reference itself as collateral');
     }
 
-    assertValidAccountClassification(
-      {
-        accountType: existing.accountType,
-        wallTag: dto.wallTag ?? existing.wallTag,
-        collateralFdAccountId: nextCollateralId,
-      },
-      { requireCollateralForSecuredCard: true },
-    );
+    return this.databaseService.db.transaction(async (tx) => {
+      // Lock the target account and any requested collateral FD in deterministic ascending UUID order.
+      const lockIds = Array.from(
+        new Set(
+          requestedCollateralId
+            ? [canonicalAccountId, requestedCollateralId]
+            : [canonicalAccountId],
+        ),
+      ).sort();
 
-    if (dto.collateralFdAccountId) {
-      await this.assertValidCollateralFd(canonicalUserId, dto.collateralFdAccountId);
-    }
+      const lockedRows = await tx
+        .select()
+        .from(accounts)
+        .where(and(eq(accounts.userId, canonicalUserId), inArray(accounts.id, lockIds)))
+        .orderBy(asc(accounts.id))
+        .for('update');
 
-    // Prevent retagging a pledged FD out of COLLATERAL_LOCKED while linked to an active secured card.
-    if (
-      dto.wallTag !== undefined &&
-      dto.wallTag !== AccountWallTag.COLLATERAL_LOCKED &&
-      existing.wallTag === AccountWallTag.COLLATERAL_LOCKED
-    ) {
-      const linked = await this.databaseService.db
-        .select({ id: accounts.id })
+      const existing = lockedRows.find((r) => normalizeUuid(r.id) === canonicalAccountId);
+      if (!existing) {
+        throw new NotFoundException('Account not found');
+      }
+
+      const nextCollateralId =
+        requestedCollateralId !== undefined
+          ? requestedCollateralId
+          : existing.collateralFdAccountId;
+
+      assertValidAccountClassification(
+        {
+          id: existing.id,
+          accountType: existing.accountType,
+          wallTag: dto.wallTag ?? existing.wallTag,
+          collateralFdAccountId: nextCollateralId,
+        },
+        { requireCollateralForSecuredCard: true },
+      );
+
+      if (requestedCollateralId) {
+        const fd = lockedRows.find((r) => normalizeUuid(r.id) === requestedCollateralId);
+        this.assertLockedCollateralFdEligible(fd);
+      }
+
+      // Prevent retagging a pledged FD out of COLLATERAL_LOCKED while linked to an active secured card.
+      if (
+        dto.wallTag !== undefined &&
+        dto.wallTag !== AccountWallTag.COLLATERAL_LOCKED &&
+        existing.wallTag === AccountWallTag.COLLATERAL_LOCKED
+      ) {
+        const linked = await tx
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(
+            and(
+              eq(accounts.userId, canonicalUserId),
+              eq(accounts.collateralFdAccountId, canonicalAccountId),
+              eq(accounts.isArchived, false),
+            ),
+          )
+          .for('share')
+          .limit(1);
+        if (linked.length > 0) {
+          throw new BadRequestException(
+            'Cannot change wallTag of a collateral FD while linked to an active secured card',
+          );
+        }
+      }
+
+      const updatePayload: Partial<typeof accounts.$inferInsert> = {
+        updatedAt: new Date(),
+      };
+
+      if (dto.name !== undefined) updatePayload.name = dto.name;
+      if (dto.institutionName !== undefined) updatePayload.institutionName = dto.institutionName;
+      if (dto.wallTag !== undefined) updatePayload.wallTag = dto.wallTag;
+      if (dto.bucketType !== undefined) updatePayload.bucketType = dto.bucketType;
+      if (dto.creditLimit !== undefined) {
+        updatePayload.creditLimit = dto.creditLimit
+          ? formatMinorToMoney(parseMoneyToMinor(dto.creditLimit))
+          : null;
+      }
+      if (dto.collateralFdAccountId !== undefined) {
+        updatePayload.collateralFdAccountId = nextCollateralId;
+      }
+      if (dto.nomineeAdded !== undefined && dto.nomineeAdded !== existing.nomineeAdded) {
+        updatePayload.nomineeAdded = dto.nomineeAdded;
+        updatePayload.nomineeUpdatedAt = new Date();
+      }
+
+      const [updated] = await tx
+        .update(accounts)
+        .set(updatePayload)
+        .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
+        .returning();
+
+      if (!updated) {
+        throw new NotFoundException('Account not found');
+      }
+
+      return this.toDto(updated);
+    });
+  }
+
+  async archive(userId: string, accountId: string): Promise<AccountDto> {
+    const canonicalUserId = normalizeUuid(userId);
+    const canonicalAccountId = normalizeUuid(accountId);
+
+    // Serialize archive against concurrent secured-card creation/relinking using the FD's FOR UPDATE lock.
+    return this.databaseService.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(accounts)
+        .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
+        .for('update')
+        .limit(1);
+
+      if (!existing) {
+        throw new NotFoundException('Account not found');
+      }
+
+      const linkedCard = await tx
+        .select({ id: accounts.id, name: accounts.name })
         .from(accounts)
         .where(
           and(
@@ -224,94 +275,39 @@ export class AccountsService {
           ),
         )
         .limit(1);
-      if (linked.length > 0) {
+
+      if (linkedCard.length > 0) {
         throw new BadRequestException(
-          'Cannot change wallTag of a collateral FD while linked to an active secured card',
+          `Cannot archive collateral FD while linked to active secured card "${linkedCard[0]!.name}"`,
         );
       }
-    }
 
-    const updatePayload: Partial<typeof accounts.$inferInsert> = {
-      updatedAt: new Date(),
-    };
+      const [archived] = await tx
+        .update(accounts)
+        .set({ isArchived: true, updatedAt: new Date() })
+        .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
+        .returning();
 
-    if (dto.name !== undefined) updatePayload.name = dto.name;
-    if (dto.institutionName !== undefined) updatePayload.institutionName = dto.institutionName;
-    if (dto.wallTag !== undefined) updatePayload.wallTag = dto.wallTag;
-    if (dto.bucketType !== undefined) updatePayload.bucketType = dto.bucketType;
-    if (dto.creditLimit !== undefined) {
-      updatePayload.creditLimit = dto.creditLimit
-        ? formatMinorToMoney(parseMoneyToMinor(dto.creditLimit))
-        : null;
-    }
-    if (dto.collateralFdAccountId !== undefined) {
-      updatePayload.collateralFdAccountId = nextCollateralId;
-    }
-    if (dto.nomineeAdded !== undefined && dto.nomineeAdded !== existing.nomineeAdded) {
-      updatePayload.nomineeAdded = dto.nomineeAdded;
-      updatePayload.nomineeUpdatedAt = new Date();
-    }
+      if (!archived) {
+        throw new NotFoundException('Account not found');
+      }
 
-    const [updated] = await this.databaseService.db
-      .update(accounts)
-      .set(updatePayload)
-      .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
-      .returning();
-
-    if (!updated) {
-      throw new NotFoundException('Account not found');
-    }
-
-    return this.toDto(updated);
-  }
-
-  async archive(userId: string, accountId: string): Promise<AccountDto> {
-    const canonicalUserId = normalizeUuid(userId);
-    const canonicalAccountId = normalizeUuid(accountId);
-    await this.findOne(canonicalUserId, canonicalAccountId);
-
-    const linkedCard = await this.databaseService.db
-      .select({ id: accounts.id, name: accounts.name })
-      .from(accounts)
-      .where(
-        and(
-          eq(accounts.userId, canonicalUserId),
-          eq(accounts.collateralFdAccountId, canonicalAccountId),
-          eq(accounts.isArchived, false),
-        ),
-      )
-      .limit(1);
-
-    if (linkedCard.length > 0) {
-      throw new BadRequestException(
-        `Cannot archive collateral FD while linked to active secured card "${linkedCard[0]!.name}"`,
-      );
-    }
-
-    const [archived] = await this.databaseService.db
-      .update(accounts)
-      .set({ isArchived: true, updatedAt: new Date() })
-      .where(and(eq(accounts.id, canonicalAccountId), eq(accounts.userId, canonicalUserId)))
-      .returning();
-
-    if (!archived) {
-      throw new NotFoundException('Account not found');
-    }
-
-    return this.toDto(archived);
+      return this.toDto(archived);
+    });
   }
 
   async getSummary(userId: string): Promise<AccountSummaryDto> {
+    const canonicalUserId = normalizeUuid(userId);
     const [userRow] = await this.databaseService.db
       .select({ defaultCurrency: users.defaultCurrency })
       .from(users)
-      .where(eq(users.id, userId))
+      .where(eq(users.id, canonicalUserId))
       .limit(1);
 
     const activeAccounts = await this.databaseService.db
       .select()
       .from(accounts)
-      .where(and(eq(accounts.userId, userId), eq(accounts.isArchived, false)));
+      .where(and(eq(accounts.userId, canonicalUserId), eq(accounts.isArchived, false)));
 
     return AccountsService.computeSummary(
       activeAccounts.map((row) => this.toDto(row)),
@@ -321,7 +317,8 @@ export class AccountsService {
 
   /**
    * Pure deterministic summary calculation separating liquid cash,
-   * FD-backed locked collateral, invested capital, and credit liability.
+   * FD-backed locked collateral (including any FD actively pledged by a secured card),
+   * invested capital, credit liability, and credit card overpayment surplus.
    */
   static computeSummary(items: AccountDto[], defaultCurrency: string): AccountSummaryDto {
     let liquidMinor = 0n;
@@ -334,6 +331,7 @@ export class AccountsService {
 
     const reportingCurrency = defaultCurrency.trim().toUpperCase();
     const activeItems = items.filter((acc) => !acc.isArchived);
+    const pledgedFdIds = collectPledgedFdIds(activeItems);
 
     for (const acc of activeItems) {
       const isCard = isCreditCardAccount(acc);
@@ -356,17 +354,17 @@ export class AccountsService {
         continue;
       }
 
-      if (isLockedCollateralAccount(acc)) {
+      if (isLockedCollateralAccount(acc, pledgedFdIds)) {
         lockedCollateralMinor += balMinor;
         continue;
       }
 
-      if (isInvestmentAccount(acc) || isLockedEpfAccount(acc)) {
+      if (isInvestmentAccount(acc, pledgedFdIds) || isLockedEpfAccount(acc)) {
         investedMinor += balMinor;
         continue;
       }
 
-      if (isLiquidEmergencyAccount(acc)) {
+      if (isLiquidEmergencyAccount(acc, pledgedFdIds)) {
         emergencyShieldMinor += balMinor;
         liquidMinor += balMinor;
         continue;
@@ -396,6 +394,21 @@ export class AccountsService {
     };
   }
 
+  private assertLockedCollateralFdEligible(fd: typeof accounts.$inferSelect | undefined): void {
+    if (!fd || fd.isArchived) {
+      throw new BadRequestException('Referenced collateral FD account was not found');
+    }
+
+    if (
+      fd.accountType !== AccountType.COLLATERAL_FD ||
+      fd.wallTag !== AccountWallTag.COLLATERAL_LOCKED
+    ) {
+      throw new BadRequestException(
+        'collateralFdAccountId must reference an active COLLATERAL_FD account with wallTag COLLATERAL_LOCKED',
+      );
+    }
+  }
+
   private async assertValidCollateralFdInTx(
     tx: Pick<DatabaseService['db'], 'select'>,
     userId: string,
@@ -408,22 +421,7 @@ export class AccountsService {
       .for('update')
       .limit(1);
 
-    if (!fd || fd.isArchived) {
-      throw new BadRequestException('Referenced collateral FD account was not found');
-    }
-
-    if (
-      fd.accountType !== AccountType.COLLATERAL_FD &&
-      fd.accountType !== AccountType.FIXED_DEPOSIT
-    ) {
-      throw new BadRequestException(
-        'collateralFdAccountId must reference a COLLATERAL_FD or FIXED_DEPOSIT account',
-      );
-    }
-  }
-
-  private async assertValidCollateralFd(userId: string, fdAccountId: string): Promise<void> {
-    return this.assertValidCollateralFdInTx(this.databaseService.db, userId, fdAccountId);
+    this.assertLockedCollateralFdEligible(fd);
   }
 
   private toDto(row: typeof accounts.$inferSelect): AccountDto {

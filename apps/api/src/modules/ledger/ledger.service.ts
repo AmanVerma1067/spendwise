@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
@@ -14,14 +13,11 @@ import {
 } from '@spendwise/shared';
 import { and, asc, desc, eq, gte, inArray, lt, lte, or } from 'drizzle-orm';
 import { isCreditCardAccount } from '../../common/utils/account-policy.util';
+import { claimIdempotency, storeIdempotencyResponse } from '../../common/utils/idempotency.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
-import {
-  acquireIdempotencyLock,
-  canonicalJsonStringify,
-  normalizeUuid,
-} from '../../common/utils/uuid.util';
+import { normalizeUuid } from '../../common/utils/uuid.util';
 import { DatabaseService } from '../../database/database.service';
-import { accounts, categories, idempotencyKeys, transactions } from '../../database/schema';
+import { accounts, categories, transactions } from '../../database/schema';
 import { sha256Hex } from '../auth/crypto.util';
 
 interface LedgerCursor {
@@ -66,46 +62,25 @@ export class LedgerService {
       amount: formatMinorToMoney(parseMoneyToMinor(dto.amount)),
     };
 
-    const normalizedKey = idempotencyKey?.trim() || undefined;
-    const requestHash = normalizedKey
-      ? sha256Hex(
-          canonicalJsonStringify({
-            method: 'POST',
-            path: '/api/v1/transactions',
-            body: canonicalDto,
-          }),
-        )
-      : undefined;
+    // Accept pre-upgrade non-canonical JSON.stringify hashes for unexpired legacy keys.
+    const legacyHash = sha256Hex(
+      JSON.stringify({
+        method: 'POST',
+        path: '/api/v1/transactions',
+        body: dto,
+      }),
+    );
 
-    if (normalizedKey && requestHash) {
-      // Serialize concurrent claims per (userId, idempotencyKey) BEFORE locking accounts.
-      await acquireIdempotencyLock(tx, canonicalUserId, normalizedKey);
-
-      const [existingKey] = await tx
-        .select()
-        .from(idempotencyKeys)
-        .where(
-          and(
-            eq(idempotencyKeys.userId, canonicalUserId),
-            eq(idempotencyKeys.idempotencyKey, normalizedKey),
-          ),
-        )
-        .limit(1);
-
-      if (existingKey) {
-        if (existingKey.expiresAt.getTime() <= Date.now()) {
-          await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.id, existingKey.id));
-        } else {
-          if (
-            existingKey.requestHash !== requestHash ||
-            existingKey.requestMethod !== 'POST' ||
-            existingKey.requestPath !== '/api/v1/transactions'
-          ) {
-            throw new ConflictException('Idempotency-Key reused with different request payload');
-          }
-          return existingKey.responseBody as TransactionDto;
-        }
-      }
+    const claim = await claimIdempotency<TransactionDto>(tx, {
+      userId: canonicalUserId,
+      idempotencyKey,
+      method: 'POST',
+      path: '/api/v1/transactions',
+      body: canonicalDto,
+      legacyHashes: [legacyHash],
+    });
+    if (claim?.replayed) {
+      return claim.replayed;
     }
 
     const deltas = LedgerService.computeBalanceDeltas(canonicalDto);
@@ -207,20 +182,7 @@ export class LedgerService {
     }
 
     const dtoResult = this.toDto(inserted);
-
-    if (normalizedKey && requestHash) {
-      await tx.insert(idempotencyKeys).values({
-        userId: canonicalUserId,
-        idempotencyKey: normalizedKey,
-        requestMethod: 'POST',
-        requestPath: '/api/v1/transactions',
-        requestHash,
-        responseStatus: 201,
-        responseBody: dtoResult,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      });
-    }
-
+    await storeIdempotencyResponse(tx, canonicalUserId, claim, 201, dtoResult);
     return dtoResult;
   }
 

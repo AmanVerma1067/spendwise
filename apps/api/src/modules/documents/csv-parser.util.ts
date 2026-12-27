@@ -168,6 +168,7 @@ export function isValidCalendarDate(raw: string): boolean {
 }
 
 /**
- * Maximum value fitting PostgreSQL NUMERIC(18, 2) in minor units (16 integer digits + 2 fraction digits).
+ * Maximum value fitting PostgreSQL NUMERIC(18, 2) in minor units.
+ * Re-exported from money.util so non-CSV modules depend on money.util directly.
  */
-export const MAX_NUMERIC_18_2_MINOR = 999999999999999999n;
+export { MAX_NUMERIC_18_2_MINOR } from '../../common/utils/money.util';
