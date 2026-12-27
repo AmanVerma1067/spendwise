@@ -16,7 +16,7 @@ export const CSV_MAX_FIELD_LENGTH = 2048;
  * Supports UTF-8 BOM stripping, quoted fields with commas, escaped quotes (""),
  * embedded newlines inside quotes, and CRLF/LF line endings.
  */
-export function parseRfc4180Csv(input: string): ParsedCsvRecord[] {
+export function parseRfc4180Csv(input: string, delimiter = ','): ParsedCsvRecord[] {
   const text = input.startsWith('\uFEFF') ? input.slice(1) : input;
   const records: ParsedCsvRecord[] = [];
 
@@ -86,7 +86,7 @@ export function parseRfc4180Csv(input: string): ParsedCsvRecord[] {
       throw new BadRequestException(`Malformed quote on CSV line ${lineNumber}`);
     }
 
-    if (ch === ',') {
+    if (ch === delimiter) {
       fields.push(currentField);
       if (fields.length > CSV_MAX_COLUMNS) {
         throw new BadRequestException(
