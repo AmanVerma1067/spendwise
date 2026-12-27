@@ -17,6 +17,13 @@ export const DecimalMoneyStringSchema = z
   .string()
   .regex(/^-?\d+(\.\d{1,2})?$/, 'Must be a valid decimal monetary amount with up to 2 decimals');
 
+export const NonNegativeDecimalMoneyStringSchema = z
+  .string()
+  .regex(
+    /^\d+(\.\d{1,2})?$/,
+    'Must be a non-negative decimal monetary amount with up to 2 decimals',
+  );
+
 export const PositiveDecimalMoneyStringSchema = z
   .string()
   .regex(/^\d+(\.\d{1,2})?$/, 'Must be a positive decimal monetary amount with up to 2 decimals')
@@ -154,7 +161,7 @@ export const CreateSalaryRecordSchema = z.object({
   epfEmployer: DecimalMoneyStringSchema.default('0.00'),
   professionalTax: DecimalMoneyStringSchema.default('0.00'),
   tdsDeducted: DecimalMoneyStringSchema.default('0.00'),
-  conditionalBonus: DecimalMoneyStringSchema.default('0.00'),
+  conditionalBonus: NonNegativeDecimalMoneyStringSchema.default('0.00'),
   netCredited: PositiveDecimalMoneyStringSchema,
 });
 
@@ -251,6 +258,16 @@ export const CsvImportRequestSchema = z.object({
   rowDecisions: z.array(CsvImportRowDecisionSchema).max(5000).optional(),
 });
 
+export const CsvImportCommitRequestSchema = z.object({
+  accountId: z.string().uuid(),
+  csvContent: z
+    .string()
+    .min(1)
+    .max(2 * 1024 * 1024),
+  previewDigest: z.string().regex(/^[a-f0-9]{64}$/i, 'previewDigest is required to commit CSV'),
+  rowDecisions: z.array(CsvImportRowDecisionSchema).max(5000).optional(),
+});
+
 export const RegisterSchema = z.object({
   email: z.string().trim().email('Valid email address is required').toLowerCase(),
   displayName: z.string().trim().min(2, 'Display name must be at least 2 characters').max(80),
@@ -326,3 +343,4 @@ export type UpsertEpfAccountDto = z.infer<typeof UpsertEpfAccountSchema>;
 export type CreatePresignedUploadDto = z.infer<typeof CreatePresignedUploadSchema>;
 export type CsvImportRowDecisionDto = z.infer<typeof CsvImportRowDecisionSchema>;
 export type CsvImportRequestDto = z.infer<typeof CsvImportRequestSchema>;
+export type CsvImportCommitRequestDto = z.infer<typeof CsvImportCommitRequestSchema>;

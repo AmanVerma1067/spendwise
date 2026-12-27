@@ -12,7 +12,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { TransactionType } from '@spendwise/shared';
+import {
+  AccountType,
+  AccountWallTag,
+  TransactionType,
+  type CsvImportRowDecisionDto,
+} from '@spendwise/shared';
 import type { Pool } from 'pg';
 import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
 import { CsvImportService } from '../../src/modules/documents/csv-import.service';
@@ -75,6 +80,25 @@ async function readLedgerState(
   };
 }
 
+async function commitWithDefaults(
+  service: CsvImportService,
+  userId: string,
+  accountId: string,
+  csvContent: string,
+) {
+  const preview = await service.previewCsv(userId, accountId, csvContent);
+  const rowDecisions: CsvImportRowDecisionDto[] = preview.validRows
+    .filter((r) => !r.isDuplicate)
+    .map((r) => ({
+      rowNumber: r.rowNumber,
+      transactionType: r.direction === 'CREDIT' ? TransactionType.INCOME : TransactionType.EXPENSE,
+    }));
+  return service.commitCsv(userId, accountId, csvContent, undefined, {
+    previewDigest: preview.previewDigest,
+    rowDecisions,
+  });
+}
+
 describe('CsvImportService.commitCsv PostgreSQL integration', () => {
   let testDbUrl = '';
   let observerPool: Pool;
@@ -134,14 +158,16 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
     const csvImportService = new CsvImportService(databaseService);
 
     try {
-      const firstResult = await csvImportService.commitCsv(
+      const firstResult = await commitWithDefaults(
+        csvImportService,
         userId,
         accountId,
         SAME_FILE_DUPLICATE_CSV,
       );
       const afterFirst = await readLedgerState(observerPool, userId, accountId);
 
-      const replayResult = await csvImportService.commitCsv(
+      const replayResult = await commitWithDefaults(
+        csvImportService,
         userId,
         accountId,
         SAME_FILE_DUPLICATE_CSV,
@@ -204,7 +230,12 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
     const csvImportService = new CsvImportService(databaseService);
 
     try {
-      const result = await csvImportService.commitCsv(userId, accountId, DISTINCT_REFS_CSV);
+      const result = await commitWithDefaults(
+        csvImportService,
+        userId,
+        accountId,
+        DISTINCT_REFS_CSV,
+      );
       const afterCommit = await readLedgerState(observerPool, userId, accountId);
       const diag = `Observed state: ${JSON.stringify({ result, afterCommit })}`;
 
@@ -248,8 +279,22 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
         userId,
       ]);
 
-      pA = attachRejectionGuard(writerA.commitCsv(userId, accountId, SINGLE_ROW_CSV));
-      pB = attachRejectionGuard(writerB.commitCsv(userId, accountId, SINGLE_ROW_CSV));
+      const singleDigest = CsvImportService.computePreviewDigest(userId, accountId, SINGLE_ROW_CSV);
+      const singleDecisions: CsvImportRowDecisionDto[] = [
+        { rowNumber: 2, transactionType: TransactionType.EXPENSE },
+      ];
+      pA = attachRejectionGuard(
+        writerA.commitCsv(userId, accountId, SINGLE_ROW_CSV, undefined, {
+          previewDigest: singleDigest,
+          rowDecisions: singleDecisions,
+        }),
+      );
+      pB = attachRejectionGuard(
+        writerB.commitCsv(userId, accountId, SINGLE_ROW_CSV, undefined, {
+          previewDigest: singleDigest,
+          rowDecisions: singleDecisions,
+        }),
+      );
 
       try {
         await waitForLockWaiters(observerPool, [appA, appB], 5000);
@@ -359,7 +404,7 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
         '2026-11-02,Refund,R2,,5.02,INR',
         'BAD_DATE,Malformed,R_BAD,abc,,INR',
       ].join('\n');
-      const r1 = await csvImportService.commitCsv(userId, accountId, file1);
+      const r1 = await commitWithDefaults(csvImportService, userId, accountId, file1);
       const s1 = await readLedgerState(observerPool, userId, accountId);
       assert.deepEqual(r1, { importedCount: 2, skippedDuplicateCount: 0, rejectedCount: 1 });
       assert.equal(s1.rowCount, 2);
@@ -370,7 +415,7 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
         '2026-11-02,Refund,R2,,5.02,INR',
         '2026-11-03,ExactBig,R3,0.01,,INR',
       ].join('\n');
-      const r2 = await csvImportService.commitCsv(userId, accountId, file2);
+      const r2 = await commitWithDefaults(csvImportService, userId, accountId, file2);
       const s2 = await readLedgerState(observerPool, userId, accountId);
       assert.deepEqual(r2, { importedCount: 1, skippedDuplicateCount: 1, rejectedCount: 0 });
       assert.equal(s2.rowCount, 3);
@@ -380,7 +425,7 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
         `SELECT updated_at::text AS updated_at FROM accounts WHERE id = $1`,
         [accountId],
       );
-      const r3 = await csvImportService.commitCsv(userId, accountId, file2);
+      const r3 = await commitWithDefaults(csvImportService, userId, accountId, file2);
       const afterNoop = await observerPool.query<{ updated_at: string }>(
         `SELECT updated_at::text AS updated_at FROM accounts WHERE id = $1`,
         [accountId],
@@ -407,11 +452,27 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
 
     try {
       await assert.rejects(
-        () => csvImportService.commitCsv(owner.userId, owner.accountId, SINGLE_ROW_CSV),
+        () =>
+          csvImportService.commitCsv(owner.userId, owner.accountId, SINGLE_ROW_CSV, undefined, {
+            previewDigest: CsvImportService.computePreviewDigest(
+              owner.userId,
+              owner.accountId,
+              SINGLE_ROW_CSV,
+            ),
+            rowDecisions: [{ rowNumber: 2, transactionType: TransactionType.EXPENSE }],
+          }),
         BadRequestException,
       );
       await assert.rejects(
-        () => csvImportService.commitCsv(foreign.userId, owner.accountId, SINGLE_ROW_CSV),
+        () =>
+          csvImportService.commitCsv(foreign.userId, owner.accountId, SINGLE_ROW_CSV, undefined, {
+            previewDigest: CsvImportService.computePreviewDigest(
+              foreign.userId,
+              owner.accountId,
+              SINGLE_ROW_CSV,
+            ),
+            rowDecisions: [{ rowNumber: 2, transactionType: TransactionType.EXPENSE }],
+          }),
         NotFoundException,
       );
       const ownerState = await readLedgerState(observerPool, owner.userId, owner.accountId);
@@ -432,12 +493,14 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
     const csvImportService = new CsvImportService(databaseService);
 
     try {
-      const resA = await csvImportService.commitCsv(
+      const resA = await commitWithDefaults(
+        csvImportService,
         tenantA.userId,
         tenantA.accountId,
         SINGLE_ROW_CSV,
       );
-      const resB = await csvImportService.commitCsv(
+      const resB = await commitWithDefaults(
+        csvImportService,
         tenantB.userId,
         tenantB.accountId,
         SINGLE_ROW_CSV,
@@ -486,7 +549,7 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
     const csvImportService = new CsvImportService(databaseService);
     try {
       await assert.rejects(
-        () => csvImportService.commitCsv(userId, accountId, SINGLE_ROW_CSV),
+        () => commitWithDefaults(csvImportService, userId, accountId, SINGLE_ROW_CSV),
         /simulated failure after insert/,
       );
       const state = await readLedgerState(observerPool, userId, accountId);
@@ -535,21 +598,31 @@ describe('CsvImportService.commitCsv PostgreSQL integration', () => {
 
       const transferRow = preview.validRows.find((r) => r.referenceNo === 'INT-5521')!;
       const cardPayRow = preview.validRows.find((r) => r.referenceNo === 'CC-PAY-771')!;
+      const allDecisions: CsvImportRowDecisionDto[] = preview.validRows.map((r) => {
+        if (r.rowNumber === transferRow.rowNumber) {
+          return {
+            rowNumber: r.rowNumber,
+            transactionType: TransactionType.TRANSFER,
+            counterpartyAccountId: savingsId,
+          };
+        }
+        if (r.rowNumber === cardPayRow.rowNumber) {
+          return {
+            rowNumber: r.rowNumber,
+            transactionType: TransactionType.CREDIT_CARD_PAYMENT,
+            counterpartyAccountId: cardId,
+          };
+        }
+        return {
+          rowNumber: r.rowNumber,
+          transactionType:
+            r.direction === 'CREDIT' ? TransactionType.INCOME : TransactionType.EXPENSE,
+        };
+      });
 
       const commit = await csvSvc.commitCsv(userId, checkingId, sampleCsv, undefined, {
         previewDigest: preview.previewDigest,
-        rowDecisions: [
-          {
-            rowNumber: transferRow.rowNumber,
-            transactionType: TransactionType.TRANSFER,
-            counterpartyAccountId: savingsId,
-          },
-          {
-            rowNumber: cardPayRow.rowNumber,
-            transactionType: TransactionType.CREDIT_CARD_PAYMENT,
-            counterpartyAccountId: cardId,
-          },
-        ],
+        rowDecisions: allDecisions,
       });
       assert.deepEqual(commit, { importedCount: 6, skippedDuplicateCount: 0, rejectedCount: 1 });
 

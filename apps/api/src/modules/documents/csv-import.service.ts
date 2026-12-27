@@ -15,18 +15,59 @@ import {
 } from '@spendwise/shared';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { isCreditCardAccount } from '../../common/utils/account-policy.util';
-import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
+import { claimIdempotency, storeIdempotencyResponse } from '../../common/utils/idempotency.util';
 import {
-  acquireIdempotencyLock,
-  canonicalJsonStringify,
-  normalizeUuid,
-} from '../../common/utils/uuid.util';
+  formatMinorToMoney,
+  MAX_NUMERIC_18_2_MINOR,
+  parseMoneyToMinor,
+} from '../../common/utils/money.util';
+import { normalizeUuid } from '../../common/utils/uuid.util';
 import { DatabaseService } from '../../database/database.service';
-import { accounts, idempotencyKeys, transactions } from '../../database/schema';
+import { accounts, transactions } from '../../database/schema';
 import { sha256Hex } from '../auth/crypto.util';
-import { isValidCalendarDate, MAX_NUMERIC_18_2_MINOR, parseRfc4180Csv } from './csv-parser.util';
+import { LedgerService } from '../ledger/ledger.service';
+import { isValidCalendarDate, parseRfc4180Csv } from './csv-parser.util';
 
 const SUPPORTED_CURRENCY_SET = new Set<string>(SUPPORTED_CURRENCY_CODES);
+
+function isLinkedTransactionType(type: TransactionType): boolean {
+  return type === TransactionType.TRANSFER || type === TransactionType.CREDIT_CARD_PAYMENT;
+}
+
+function assertCompatibleDirectionAndType(
+  rowNumber: number,
+  direction: 'DEBIT' | 'CREDIT',
+  transactionType: TransactionType,
+): void {
+  if (direction === 'DEBIT' && transactionType === TransactionType.INCOME) {
+    throw new BadRequestException(
+      `Row ${rowNumber}: a DEBIT bank entry cannot be classified as INCOME`,
+    );
+  }
+  if (direction === 'CREDIT' && transactionType === TransactionType.EXPENSE) {
+    throw new BadRequestException(
+      `Row ${rowNumber}: a CREDIT bank entry cannot be classified as EXPENSE`,
+    );
+  }
+}
+
+function buildCanonicalMovementKey(params: {
+  transactionType: string;
+  payerAccountId: string;
+  receiverAccountId: string;
+  amount: string;
+  currency: string;
+  utcDate: string;
+}): string {
+  return [
+    params.transactionType,
+    normalizeUuid(params.payerAccountId),
+    normalizeUuid(params.receiverAccountId),
+    formatMinorToMoney(parseMoneyToMinor(params.amount)),
+    params.currency.trim().toUpperCase(),
+    params.utcDate,
+  ].join('|');
+}
 
 @Injectable()
 export class CsvImportService {
@@ -73,8 +114,22 @@ export class CsvImportService {
         ),
       );
 
+    // Also detect already-committed incoming linked rows (stored with counterparty as accountId).
+    const existingIncoming = await this.databaseService.db
+      .select({ externalRefHash: transactions.externalRefHash })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, canonicalUserId),
+          eq(transactions.counterpartyAccountId, canonicalAccountId),
+          inArray(transactions.externalRefHash, hashes),
+        ),
+      );
+
     const existingSet = new Set(
-      existing.map((e) => e.externalRefHash).filter((v): v is string => Boolean(v)),
+      [...existing, ...existingIncoming]
+        .map((e) => e.externalRefHash)
+        .filter((v): v is string => Boolean(v)),
     );
     const seenInFile = new Set<string>();
 
@@ -116,49 +171,64 @@ export class CsvImportService {
       csvContent,
     );
 
-    if (options?.previewDigest && options.previewDigest.trim().toLowerCase() !== expectedDigest) {
+    if (!options?.previewDigest) {
+      throw new BadRequestException(
+        'previewDigest is required to commit a CSV import; please preview the file first',
+      );
+    }
+    if (options.previewDigest.trim().toLowerCase() !== expectedDigest) {
       throw new ConflictException(
         'CSV preview digest does not match the submitted account and file; please re-preview before committing',
       );
     }
 
-    const normalizedDecisions = (options?.rowDecisions ?? [])
-      .map((d) => ({
-        ...d,
-        counterpartyAccountId: d.counterpartyAccountId
-          ? normalizeUuid(d.counterpartyAccountId)
-          : undefined,
-      }))
-      .sort((a, b) => a.rowNumber - b.rowNumber);
-
-    const decisionMap = new Map<number, CsvImportRowDecisionDto>();
-    for (const d of normalizedDecisions) {
-      decisionMap.set(d.rowNumber, d);
-    }
-
-    const normalizedKey = idempotencyKey?.trim() || undefined;
-    const requestHash = normalizedKey
-      ? sha256Hex(
-          canonicalJsonStringify({
-            method: 'POST',
-            path: '/api/v1/documents/csv/commit',
-            body: {
-              accountId: canonicalAccountId,
-              csvContent,
-              previewDigest: expectedDigest,
-              rowDecisions: normalizedDecisions,
-            },
-          }),
-        )
-      : undefined;
-
     const preview = await this.previewCsv(canonicalUserId, canonicalAccountId, csvContent);
+    const validByRowNumber = new Map(preview.validRows.map((r) => [r.rowNumber, r]));
+
+    // Validate rowDecisions strictly: no duplicate row numbers, no unknown rows, no contradictions.
+    const decisionMap = new Map<number, CsvImportRowDecisionDto>();
+    const normalizedDecisions: CsvImportRowDecisionDto[] = [];
+    for (const rawDecision of options.rowDecisions ?? []) {
+      if (decisionMap.has(rawDecision.rowNumber)) {
+        throw new BadRequestException(
+          `Duplicate decision submitted for row ${rawDecision.rowNumber}`,
+        );
+      }
+      if (!validByRowNumber.has(rawDecision.rowNumber)) {
+        throw new BadRequestException(
+          `Decision references unknown or rejected row ${rawDecision.rowNumber}`,
+        );
+      }
+      const normalized: CsvImportRowDecisionDto = {
+        ...rawDecision,
+        counterpartyAccountId: rawDecision.counterpartyAccountId
+          ? normalizeUuid(rawDecision.counterpartyAccountId)
+          : undefined,
+      };
+      if (!normalized.skip) {
+        const linked = isLinkedTransactionType(normalized.transactionType as TransactionType);
+        if (linked && !normalized.counterpartyAccountId) {
+          throw new BadRequestException(
+            `Row ${normalized.rowNumber}: ${normalized.transactionType} requires an owned counterpartyAccountId`,
+          );
+        }
+        if (!linked && normalized.counterpartyAccountId) {
+          throw new BadRequestException(
+            `Row ${normalized.rowNumber}: ${normalized.transactionType} cannot specify a counterpartyAccountId`,
+          );
+        }
+      }
+      decisionMap.set(normalized.rowNumber, normalized);
+      normalizedDecisions.push(normalized);
+    }
+    normalizedDecisions.sort((a, b) => a.rowNumber - b.rowNumber);
 
     let skippedByReview = 0;
     const toImport: Array<
       CsvImportPreviewRowDto & {
         resolvedType: TransactionType;
-        resolvedCounterpartyId: string | null;
+        payerAccountId: string;
+        receiverAccountId: string | null;
       }
     > = [];
 
@@ -169,66 +239,74 @@ export class CsvImportService {
         skippedByReview += 1;
         continue;
       }
-      const resolvedType = (decision?.transactionType ?? row.transactionType) as TransactionType;
-      const resolvedCounterpartyId = decision?.counterpartyAccountId ?? null;
-
-      if (
-        (resolvedType === TransactionType.TRANSFER ||
-          resolvedType === TransactionType.CREDIT_CARD_PAYMENT) &&
-        !resolvedCounterpartyId
-      ) {
+      if (row.needsReview && !decision) {
         throw new BadRequestException(
-          `Row ${row.rowNumber}: ${resolvedType} requires an owned counterpartyAccountId`,
+          `Row ${row.rowNumber} requires explicit review classification before committing`,
         );
       }
-      if (resolvedCounterpartyId && resolvedCounterpartyId === canonicalAccountId) {
-        throw new BadRequestException(
-          `Row ${row.rowNumber}: counterpartyAccountId must differ from target account`,
-        );
+
+      const direction: 'DEBIT' | 'CREDIT' =
+        row.direction ?? (row.transactionType === TransactionType.INCOME ? 'CREDIT' : 'DEBIT');
+      const resolvedType = (decision?.transactionType ?? row.transactionType) as TransactionType;
+      assertCompatibleDirectionAndType(row.rowNumber, direction, resolvedType);
+
+      let payerAccountId = canonicalAccountId;
+      let receiverAccountId: string | null = null;
+
+      if (isLinkedTransactionType(resolvedType)) {
+        const counterpartyId = decision?.counterpartyAccountId;
+        if (!counterpartyId) {
+          throw new BadRequestException(
+            `Row ${row.rowNumber}: ${resolvedType} requires an owned counterpartyAccountId`,
+          );
+        }
+        if (counterpartyId === canonicalAccountId) {
+          throw new BadRequestException(
+            `Row ${row.rowNumber}: counterpartyAccountId must differ from target account`,
+          );
+        }
+        // Resolve canonical payer/receiver from statement direction so incoming transfers credit the selected account.
+        if (direction === 'DEBIT') {
+          payerAccountId = canonicalAccountId;
+          receiverAccountId = counterpartyId;
+        } else {
+          payerAccountId = counterpartyId;
+          receiverAccountId = canonicalAccountId;
+        }
       }
 
       toImport.push({
         ...row,
         resolvedType,
-        resolvedCounterpartyId,
+        payerAccountId,
+        receiverAccountId,
       });
     }
 
     const affectedAccountIds = Array.from(
       new Set([
         canonicalAccountId,
-        ...toImport.map((r) => r.resolvedCounterpartyId).filter((id): id is string => Boolean(id)),
+        ...toImport.flatMap((r) =>
+          r.receiverAccountId ? [r.payerAccountId, r.receiverAccountId] : [r.payerAccountId],
+        ),
       ]),
     ).sort();
 
     return this.databaseService.db.transaction(async (tx) => {
-      if (normalizedKey && requestHash) {
-        await acquireIdempotencyLock(tx, canonicalUserId, normalizedKey);
-        const [existingKey] = await tx
-          .select()
-          .from(idempotencyKeys)
-          .where(
-            and(
-              eq(idempotencyKeys.userId, canonicalUserId),
-              eq(idempotencyKeys.idempotencyKey, normalizedKey),
-            ),
-          )
-          .limit(1);
-
-        if (existingKey) {
-          if (existingKey.expiresAt.getTime() <= Date.now()) {
-            await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.id, existingKey.id));
-          } else {
-            if (
-              existingKey.requestHash !== requestHash ||
-              existingKey.requestMethod !== 'POST' ||
-              existingKey.requestPath !== '/api/v1/documents/csv/commit'
-            ) {
-              throw new ConflictException('Idempotency-Key reused with different request payload');
-            }
-            return existingKey.responseBody as CsvImportCommitResultDto;
-          }
-        }
+      const claim = await claimIdempotency<CsvImportCommitResultDto>(tx, {
+        userId: canonicalUserId,
+        idempotencyKey,
+        method: 'POST',
+        path: '/api/v1/documents/csv/commit',
+        body: {
+          accountId: canonicalAccountId,
+          csvContent,
+          previewDigest: expectedDigest,
+          rowDecisions: normalizedDecisions,
+        },
+      });
+      if (claim?.replayed) {
+        return claim.replayed;
       }
 
       // Lock all affected accounts in deterministic ascending canonical UUID order.
@@ -253,25 +331,31 @@ export class CsvImportService {
       }
 
       for (const row of toImport) {
+        const payer = lockedById.get(row.payerAccountId)!;
         if (row.currency.toUpperCase() !== primaryAcc.currency.trim().toUpperCase()) {
           throw new BadRequestException(
             `Row ${row.rowNumber}: currency ${row.currency} does not match account currency ${primaryAcc.currency.trim()}`,
           );
         }
-        if (row.resolvedCounterpartyId) {
-          const cp = lockedById.get(row.resolvedCounterpartyId)!;
-          if (cp.currency.trim().toUpperCase() !== primaryAcc.currency.trim().toUpperCase()) {
+        if (payer.currency.trim().toUpperCase() !== row.currency.toUpperCase()) {
+          throw new BadRequestException(
+            `Row ${row.rowNumber}: cross-currency linked movement between ${payer.currency.trim()} and ${row.currency} is not supported`,
+          );
+        }
+        if (row.receiverAccountId) {
+          const receiver = lockedById.get(row.receiverAccountId)!;
+          if (receiver.currency.trim().toUpperCase() !== payer.currency.trim().toUpperCase()) {
             throw new BadRequestException(
-              `Row ${row.rowNumber}: cross-currency linked movement between ${primaryAcc.currency.trim()} and ${cp.currency.trim()} is not supported`,
+              `Row ${row.rowNumber}: cross-currency linked movement between ${payer.currency.trim()} and ${receiver.currency.trim()} is not supported`,
             );
           }
           if (row.resolvedType === TransactionType.CREDIT_CARD_PAYMENT) {
-            if (isCreditCardAccount(primaryAcc)) {
+            if (isCreditCardAccount(payer)) {
               throw new BadRequestException(
                 `Row ${row.rowNumber}: CREDIT_CARD_PAYMENT source cannot be a credit card`,
               );
             }
-            if (!isCreditCardAccount(cp)) {
+            if (!isCreditCardAccount(receiver)) {
               throw new BadRequestException(
                 `Row ${row.rowNumber}: CREDIT_CARD_PAYMENT counterparty must be a credit card`,
               );
@@ -280,11 +364,79 @@ export class CsvImportService {
         }
       }
 
+      // Paired-statement reconciliation: match incoming/outgoing linked observations against
+      // already-committed movements between the same accounts so importing both statements records ONE movement.
+      let pairedMatchedSkipped = 0;
+      const rowsToInsert: typeof toImport = [];
+      const linkedCandidates = toImport.filter((r) => r.receiverAccountId !== null);
+
+      const unconsumedExistingByKey = new Map<string, string[]>();
+      if (linkedCandidates.length > 0) {
+        const existingLinked = await tx
+          .select({
+            id: transactions.id,
+            transactionType: transactions.transactionType,
+            accountId: transactions.accountId,
+            counterpartyAccountId: transactions.counterpartyAccountId,
+            amount: transactions.amount,
+            currency: transactions.currency,
+            occurredAt: transactions.occurredAt,
+            externalRefHash: transactions.externalRefHash,
+          })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, canonicalUserId),
+              inArray(transactions.transactionType, [
+                TransactionType.TRANSFER,
+                TransactionType.CREDIT_CARD_PAYMENT,
+              ]),
+              inArray(transactions.accountId, affectedAccountIds),
+              inArray(transactions.counterpartyAccountId, affectedAccountIds),
+            ),
+          );
+
+        for (const existing of existingLinked) {
+          if (!existing.counterpartyAccountId) continue;
+          const key = buildCanonicalMovementKey({
+            transactionType: existing.transactionType,
+            payerAccountId: existing.accountId,
+            receiverAccountId: existing.counterpartyAccountId,
+            amount: existing.amount,
+            currency: existing.currency,
+            utcDate: existing.occurredAt.toISOString().slice(0, 10),
+          });
+          const bucket = unconsumedExistingByKey.get(key) ?? [];
+          bucket.push(existing.id);
+          unconsumedExistingByKey.set(key, bucket);
+        }
+      }
+
+      for (const row of toImport) {
+        if (row.receiverAccountId) {
+          const key = buildCanonicalMovementKey({
+            transactionType: row.resolvedType,
+            payerAccountId: row.payerAccountId,
+            receiverAccountId: row.receiverAccountId,
+            amount: row.amount,
+            currency: row.currency,
+            utcDate: row.occurredAt.slice(0, 10),
+          });
+          const pool = unconsumedExistingByKey.get(key);
+          if (pool && pool.length > 0) {
+            pool.shift();
+            pairedMatchedSkipped += 1;
+            continue;
+          }
+        }
+        rowsToInsert.push(row);
+      }
+
       let result: CsvImportCommitResultDto;
-      if (toImport.length === 0) {
+      if (rowsToInsert.length === 0) {
         result = {
           importedCount: 0,
-          skippedDuplicateCount: preview.duplicateCount,
+          skippedDuplicateCount: preview.duplicateCount + pairedMatchedSkipped,
           rejectedCount: preview.rejectedRows.length + skippedByReview,
         };
       } else {
@@ -293,10 +445,10 @@ export class CsvImportService {
         const acceptedRows = await tx
           .insert(transactions)
           .values(
-            toImport.map((row) => ({
+            rowsToInsert.map((row) => ({
               userId: canonicalUserId,
-              accountId: canonicalAccountId,
-              counterpartyAccountId: row.resolvedCounterpartyId,
+              accountId: row.payerAccountId,
+              counterpartyAccountId: row.receiverAccountId,
               transactionType: row.resolvedType,
               amount: row.amount,
               currency: row.currency,
@@ -314,30 +466,26 @@ export class CsvImportService {
             accountId: transactions.accountId,
             counterpartyAccountId: transactions.counterpartyAccountId,
             amount: transactions.amount,
+            currency: transactions.currency,
+            occurredAt: transactions.occurredAt,
             transactionType: transactions.transactionType,
           });
 
-        // Derive balance deltas strictly from rows PostgreSQL actually inserted.
+        // Reuse LedgerService.computeBalanceDeltas strictly on rows PostgreSQL actually inserted.
         const deltasByAccount = new Map<string, bigint>();
-        const addDelta = (accId: string, delta: bigint): void => {
-          deltasByAccount.set(accId, (deltasByAccount.get(accId) ?? 0n) + delta);
-        };
-
         for (const row of acceptedRows) {
-          const amtMinor = parseMoneyToMinor(row.amount);
-          const srcId = normalizeUuid(row.accountId);
-          if (row.transactionType === TransactionType.INCOME) {
-            addDelta(srcId, amtMinor);
-          } else if (row.transactionType === TransactionType.EXPENSE) {
-            addDelta(srcId, -amtMinor);
-          } else if (
-            row.transactionType === TransactionType.TRANSFER ||
-            row.transactionType === TransactionType.CREDIT_CARD_PAYMENT
-          ) {
-            addDelta(srcId, -amtMinor);
-            if (row.counterpartyAccountId) {
-              addDelta(normalizeUuid(row.counterpartyAccountId), amtMinor);
-            }
+          const rowDeltas = LedgerService.computeBalanceDeltas({
+            accountId: row.accountId,
+            counterpartyAccountId: row.counterpartyAccountId ?? undefined,
+            transactionType: row.transactionType as TransactionType,
+            amount: row.amount,
+            currency: row.currency.trim() as CsvImportCommitResultDto extends never
+              ? never
+              : (typeof SUPPORTED_CURRENCY_CODES)[number],
+            occurredAt: row.occurredAt.toISOString(),
+          });
+          for (const [accId, delta] of rowDeltas.entries()) {
+            deltasByAccount.set(accId, (deltasByAccount.get(accId) ?? 0n) + delta);
           }
         }
 
@@ -354,27 +502,16 @@ export class CsvImportService {
           }
         }
 
-        const conflictSkippedCount = toImport.length - acceptedRows.length;
+        const conflictSkippedCount = rowsToInsert.length - acceptedRows.length;
         result = {
           importedCount: acceptedRows.length,
-          skippedDuplicateCount: preview.duplicateCount + conflictSkippedCount,
+          skippedDuplicateCount:
+            preview.duplicateCount + pairedMatchedSkipped + conflictSkippedCount,
           rejectedCount: preview.rejectedRows.length + skippedByReview,
         };
       }
 
-      if (normalizedKey && requestHash) {
-        await tx.insert(idempotencyKeys).values({
-          userId: canonicalUserId,
-          idempotencyKey: normalizedKey,
-          requestMethod: 'POST',
-          requestPath: '/api/v1/documents/csv/commit',
-          requestHash,
-          responseStatus: 201,
-          responseBody: result,
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        });
-      }
-
+      await storeIdempotencyResponse(tx, canonicalUserId, claim, 201, result);
       return result;
     });
   }
@@ -413,6 +550,7 @@ export class CsvImportService {
     const validRows: CsvImportPreviewRowDto[] = [];
     const rejectedRows: CsvImportRejectedRowDto[] = [];
     const defaultCurrency = expectedCurrency?.trim().toUpperCase() || 'INR';
+    const refFreeOccurrence = new Map<string, number>();
 
     for (let i = 1; i < records.length; i++) {
       const rec = records[i]!;
@@ -504,10 +642,16 @@ export class CsvImportService {
       const referenceNo = idxRef !== -1 ? (cols[idxRef] ?? '') : '';
       const amount = formatMinorToMoney(amountMinor);
 
-      // Source row identity is independent of user-reviewed classification overrides.
-      const externalRefHash = sha256Hex(
-        `${canonicalAccountId}|${rawDate}|${referenceNo}|${amount}|${transactionType}|${description}`,
-      );
+      // Reference-free rows receive a deterministic per-file occurrence index so two legitimate
+      // identical purchases are both shown for review while replaying the same file still deduplicates.
+      const baseFingerprint = `${canonicalAccountId}|${rawDate}|${referenceNo}|${amount}|${transactionType}|${description}`;
+      let hashInput = baseFingerprint;
+      if (referenceNo.length === 0) {
+        const occ = refFreeOccurrence.get(baseFingerprint) ?? 0;
+        refFreeOccurrence.set(baseFingerprint, occ + 1);
+        hashInput = `${baseFingerprint}#${occ}`;
+      }
+      const externalRefHash = sha256Hex(hashInput);
 
       validRows.push({
         rowNumber,
@@ -520,7 +664,8 @@ export class CsvImportService {
         currency,
         externalRefHash,
         isDuplicate: existingHashes.has(externalRefHash),
-        needsReview: referenceNo.length === 0,
+        // Require explicit human review of every valid row before committing to the ledger.
+        needsReview: true,
       });
     }
 
