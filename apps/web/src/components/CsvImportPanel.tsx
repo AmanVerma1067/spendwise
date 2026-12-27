@@ -11,9 +11,11 @@ import {
 import { ApiClientError, apiFetch } from '@/lib/api-client';
 
 type EditableDecision = {
-  transactionType: CsvImportRowDecisionDto['transactionType'];
+  transactionType: CsvImportRowDecisionDto['transactionType'] | '';
   counterpartyAccountId: string;
   skip: boolean;
+  matchExistingTransactionId: string;
+  allowDuplicateTransfer: boolean;
 };
 
 export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.ReactElement {
@@ -78,15 +80,15 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
         return;
       }
       setPreview(data);
+      // Never pre-fill accounting classifications from bank debit/credit alone — require explicit review.
       const initial: Record<number, EditableDecision> = {};
       for (const row of data.validRows) {
         initial[row.rowNumber] = {
-          transactionType:
-            row.transactionType === TransactionType.INCOME
-              ? TransactionType.INCOME
-              : TransactionType.EXPENSE,
+          transactionType: '',
           counterpartyAccountId: '',
           skip: false,
+          matchExistingTransactionId: '',
+          allowDuplicateTransfer: false,
         };
       }
       setDecisions(initial);
@@ -112,20 +114,46 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
     for (const row of preview.validRows) {
       if (row.isDuplicate) continue;
       const d = decisions[row.rowNumber];
-      if (!d) continue;
+      if (!d) {
+        setError(`Row ${row.rowNumber} requires explicit review before importing.`);
+        return;
+      }
+      if (d.skip) {
+        rowDecisions.push({
+          rowNumber: row.rowNumber,
+          transactionType:
+            row.direction === 'CREDIT' ? TransactionType.INCOME : TransactionType.EXPENSE,
+          skip: true,
+        });
+        continue;
+      }
+      if (d.transactionType === '') {
+        setError(`Row ${row.rowNumber}: choose a classification or mark Skip before importing.`);
+        return;
+      }
       const needsCounterparty =
-        !d.skip &&
-        (d.transactionType === TransactionType.TRANSFER ||
-          d.transactionType === TransactionType.CREDIT_CARD_PAYMENT);
+        d.transactionType === TransactionType.TRANSFER ||
+        d.transactionType === TransactionType.CREDIT_CARD_PAYMENT;
       if (needsCounterparty && !d.counterpartyAccountId) {
         setError(`Row ${row.rowNumber} requires a counterparty account before importing.`);
+        return;
+      }
+      const hasCandidates =
+        needsCounterparty && (row.suggestedMatchTransactionIds?.length ?? 0) > 0;
+      if (hasCandidates && !d.matchExistingTransactionId && !d.allowDuplicateTransfer) {
+        setError(
+          `Row ${row.rowNumber}: choose whether to match the existing transfer or post as a new movement.`,
+        );
         return;
       }
       rowDecisions.push({
         rowNumber: row.rowNumber,
         transactionType: d.transactionType,
         ...(needsCounterparty ? { counterpartyAccountId: d.counterpartyAccountId } : {}),
-        ...(d.skip ? { skip: true } : {}),
+        ...(needsCounterparty && d.matchExistingTransactionId
+          ? { matchExistingTransactionId: d.matchExistingTransactionId }
+          : {}),
+        ...(needsCounterparty && d.allowDuplicateTransfer ? { allowDuplicateTransfer: true } : {}),
       });
     }
 
@@ -154,9 +182,27 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
     }
   }
 
-  const pendingCount = preview
-    ? preview.validRows.filter((r) => !r.isDuplicate && !decisions[r.rowNumber]?.skip).length
-    : 0;
+  const nonDuplicateRows = preview ? preview.validRows.filter((r) => !r.isDuplicate) : [];
+  const unreviewedCount = nonDuplicateRows.filter((row) => {
+    const d = decisions[row.rowNumber];
+    if (!d) return true;
+    if (d.skip) return false;
+    if (d.transactionType === '') return true;
+    const needsCounterparty =
+      d.transactionType === TransactionType.TRANSFER ||
+      d.transactionType === TransactionType.CREDIT_CARD_PAYMENT;
+    if (needsCounterparty && !d.counterpartyAccountId) return true;
+    if (
+      needsCounterparty &&
+      (row.suggestedMatchTransactionIds?.length ?? 0) > 0 &&
+      !d.matchExistingTransactionId &&
+      !d.allowDuplicateTransfer
+    ) {
+      return true;
+    }
+    return false;
+  }).length;
+  const pendingCount = nonDuplicateRows.filter((r) => !decisions[r.rowNumber]?.skip).length;
 
   return (
     <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 space-y-3 overflow-hidden">
@@ -167,7 +213,8 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
           <code className="break-all text-[11px]">
             txn_date, description, reference_no, debit_amount, credit_amount, ...
           </code>
-          ) to preview valid rows, review transfers/card settlements, and confirm before saving.
+          ) to preview rows and explicitly classify every entry (expense, income, transfer, or card
+          settlement) before saving.
         </p>
       </div>
 
@@ -175,7 +222,7 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
       {result && (
         <p className="text-xs text-teal-700 dark:text-teal-400">
           Imported {result.importedCount} row(s), skipped {result.skippedDuplicateCount}{' '}
-          duplicate(s), rejected/skipped {result.rejectedCount} row(s).
+          duplicate/matched row(s), rejected/skipped {result.rejectedCount} row(s).
         </p>
       )}
 
@@ -211,14 +258,16 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
           Preview CSV
         </button>
 
-        {preview && preview.accountId === selectedAccountId && pendingCount > 0 && (
+        {preview && preview.accountId === selectedAccountId && nonDuplicateRows.length > 0 && (
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || unreviewedCount > 0}
             onClick={() => void handleCommit()}
-            className="min-h-[40px] rounded-xl bg-teal-700 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+            className="min-h-[40px] rounded-xl bg-teal-700 text-white px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
-            Confirm Import ({pendingCount} new)
+            {unreviewedCount > 0
+              ? `Review ${unreviewedCount} row(s) to continue`
+              : `Confirm Import (${pendingCount} selected)`}
           </button>
         )}
       </div>
@@ -230,108 +279,157 @@ export function CsvImportPanel({ accounts }: { accounts: AccountDto[] }): React.
             {preview.duplicateCount} · Rejected: {preview.rejectedRows.length}
           </p>
 
-          {preview.validRows.filter((r) => !r.isDuplicate).length > 0 && (
+          {nonDuplicateRows.length > 0 && (
             <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-              {preview.validRows
-                .filter((r) => !r.isDuplicate)
-                .map((row) => {
-                  const d = decisions[row.rowNumber];
-                  const txType = d?.transactionType ?? TransactionType.EXPENSE;
-                  const needsCounterparty =
-                    !d?.skip &&
-                    (txType === TransactionType.TRANSFER ||
-                      txType === TransactionType.CREDIT_CARD_PAYMENT);
-                  return (
-                    <div
-                      key={row.rowNumber}
-                      className="rounded-xl border border-[var(--surface-border)] p-2 space-y-1"
-                    >
-                      <div className="flex flex-wrap justify-between gap-1">
-                        <span className="font-medium break-words">
-                          Row {row.rowNumber}: {row.description}
-                        </span>
-                        <span className="font-mono">
-                          {row.direction ?? ''} {row.currency} {row.amount}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
+              {nonDuplicateRows.map((row) => {
+                const d = decisions[row.rowNumber];
+                const txType = d?.transactionType ?? '';
+                const needsCounterparty =
+                  !d?.skip &&
+                  (txType === TransactionType.TRANSFER ||
+                    txType === TransactionType.CREDIT_CARD_PAYMENT);
+                const candidates = row.suggestedMatchTransactionIds ?? [];
+                return (
+                  <div
+                    key={row.rowNumber}
+                    className="rounded-xl border border-[var(--surface-border)] p-2 space-y-1"
+                  >
+                    <div className="flex flex-wrap justify-between gap-1">
+                      <span className="font-medium break-words">
+                        Row {row.rowNumber}: {row.description}
+                      </span>
+                      <span className="font-mono">
+                        {row.direction ?? ''} {row.currency} {row.amount}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label={`Classification for row ${row.rowNumber}`}
+                        value={txType}
+                        disabled={Boolean(d?.skip)}
+                        onChange={(e) => {
+                          commitKeyRef.current = null;
+                          setDecisions((prev) => ({
+                            ...prev,
+                            [row.rowNumber]: {
+                              transactionType: e.target
+                                .value as EditableDecision['transactionType'],
+                              counterpartyAccountId: '',
+                              skip: false,
+                              matchExistingTransactionId: '',
+                              allowDuplicateTransfer: false,
+                            },
+                          }));
+                        }}
+                        className="rounded-lg border border-[var(--surface-border)] bg-[var(--surface-card)] px-2 py-1 text-xs"
+                      >
+                        <option value="">Select type...</option>
+                        {row.direction !== 'CREDIT' && (
+                          <option value={TransactionType.EXPENSE}>Expense</option>
+                        )}
+                        {row.direction !== 'DEBIT' && (
+                          <option value={TransactionType.INCOME}>Income</option>
+                        )}
+                        <option value={TransactionType.TRANSFER}>Transfer</option>
+                        <option value={TransactionType.CREDIT_CARD_PAYMENT}>
+                          Credit Card Payment
+                        </option>
+                      </select>
+
+                      {needsCounterparty && (
                         <select
-                          aria-label={`Classification for row ${row.rowNumber}`}
-                          value={txType}
+                          aria-label={`Counterparty account for row ${row.rowNumber}`}
+                          value={d?.counterpartyAccountId ?? ''}
                           onChange={(e) => {
                             commitKeyRef.current = null;
                             setDecisions((prev) => ({
                               ...prev,
                               [row.rowNumber]: {
-                                transactionType: e.target
-                                  .value as CsvImportRowDecisionDto['transactionType'],
-                                counterpartyAccountId:
-                                  prev[row.rowNumber]?.counterpartyAccountId ?? '',
-                                skip: prev[row.rowNumber]?.skip ?? false,
+                                transactionType: txType,
+                                counterpartyAccountId: e.target.value,
+                                skip: false,
+                                matchExistingTransactionId:
+                                  prev[row.rowNumber]?.matchExistingTransactionId ?? '',
+                                allowDuplicateTransfer:
+                                  prev[row.rowNumber]?.allowDuplicateTransfer ?? false,
                               },
                             }));
                           }}
                           className="rounded-lg border border-[var(--surface-border)] bg-[var(--surface-card)] px-2 py-1 text-xs"
                         >
-                          {row.direction !== 'CREDIT' && (
-                            <option value={TransactionType.EXPENSE}>Expense</option>
-                          )}
-                          {row.direction !== 'DEBIT' && (
-                            <option value={TransactionType.INCOME}>Income</option>
-                          )}
-                          <option value={TransactionType.TRANSFER}>Transfer</option>
-                          <option value={TransactionType.CREDIT_CARD_PAYMENT}>
-                            Credit Card Payment
-                          </option>
+                          <option value="">Select target account</option>
+                          {counterpartyOptions.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {acc.name} ({acc.currency})
+                            </option>
+                          ))}
                         </select>
+                      )}
 
-                        {needsCounterparty && (
-                          <select
-                            aria-label={`Counterparty account for row ${row.rowNumber}`}
-                            value={d?.counterpartyAccountId ?? ''}
-                            onChange={(e) =>
-                              setDecisions((prev) => ({
-                                ...prev,
-                                [row.rowNumber]: {
-                                  transactionType: txType,
-                                  counterpartyAccountId: e.target.value,
-                                  skip: false,
-                                },
-                              }))
-                            }
-                            className="rounded-lg border border-[var(--surface-border)] bg-[var(--surface-card)] px-2 py-1 text-xs"
-                          >
-                            <option value="">Select target account</option>
-                            {counterpartyOptions.map((acc) => (
-                              <option key={acc.id} value={acc.id}>
-                                {acc.name} ({acc.currency})
-                              </option>
-                            ))}
-                          </select>
-                        )}
+                      {needsCounterparty && candidates.length > 0 && (
+                        <select
+                          aria-label={`Existing match resolution for row ${row.rowNumber}`}
+                          value={
+                            d?.matchExistingTransactionId
+                              ? `match:${d.matchExistingTransactionId}`
+                              : d?.allowDuplicateTransfer
+                                ? 'new'
+                                : ''
+                          }
+                          onChange={(e) => {
+                            commitKeyRef.current = null;
+                            const val = e.target.value;
+                            setDecisions((prev) => ({
+                              ...prev,
+                              [row.rowNumber]: {
+                                transactionType: txType,
+                                counterpartyAccountId:
+                                  prev[row.rowNumber]?.counterpartyAccountId ?? '',
+                                skip: false,
+                                matchExistingTransactionId: val.startsWith('match:')
+                                  ? val.slice('match:'.length)
+                                  : '',
+                                allowDuplicateTransfer: val === 'new',
+                              },
+                            }));
+                          }}
+                          className="rounded-lg border border-[var(--surface-border)] bg-[var(--surface-card)] px-2 py-1 text-xs"
+                        >
+                          <option value="">Possible match — choose...</option>
+                          {candidates.map((id) => (
+                            <option key={id} value={`match:${id}`}>
+                              Match existing ({id.slice(0, 8)})
+                            </option>
+                          ))}
+                          <option value="new">Post as separate movement</option>
+                        </select>
+                      )}
 
-                        <label className="flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={d?.skip ?? false}
-                            onChange={(e) =>
-                              setDecisions((prev) => ({
-                                ...prev,
-                                [row.rowNumber]: {
-                                  transactionType: txType,
-                                  counterpartyAccountId:
-                                    prev[row.rowNumber]?.counterpartyAccountId ?? '',
-                                  skip: e.target.checked,
-                                },
-                              }))
-                            }
-                          />
-                          <span>Skip</span>
-                        </label>
-                      </div>
+                      <label className="flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={d?.skip ?? false}
+                          onChange={(e) => {
+                            commitKeyRef.current = null;
+                            setDecisions((prev) => ({
+                              ...prev,
+                              [row.rowNumber]: {
+                                transactionType: txType,
+                                counterpartyAccountId:
+                                  prev[row.rowNumber]?.counterpartyAccountId ?? '',
+                                skip: e.target.checked,
+                                matchExistingTransactionId: '',
+                                allowDuplicateTransfer: false,
+                              },
+                            }));
+                          }}
+                        />
+                        <span>Skip</span>
+                      </label>
                     </div>
-                  );
-                })}
+                  </div>
+                );
+              })}
             </div>
           )}
 

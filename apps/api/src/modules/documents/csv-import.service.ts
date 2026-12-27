@@ -13,7 +13,7 @@ import {
   SUPPORTED_CURRENCY_CODES,
   TransactionType,
 } from '@spendwise/shared';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import { isCreditCardAccount } from '../../common/utils/account-policy.util';
 import { claimIdempotency, storeIdempotencyResponse } from '../../common/utils/idempotency.util';
 import {
@@ -69,12 +69,91 @@ function buildCanonicalMovementKey(params: {
   ].join('|');
 }
 
+function buildBaseRowFingerprint(params: {
+  canonicalAccountId: string;
+  utcDate: string;
+  referenceNo: string;
+  amount: string;
+  defaultType: TransactionType;
+  description: string;
+}): string {
+  return `${params.canonicalAccountId}|${params.utcDate}|${params.referenceNo}|${params.amount}|${params.defaultType}|${params.description}`;
+}
+
+/**
+ * Checks whether an existing committed linked transaction originated from `canonicalAccountId`'s
+ * own statement (via exact SHA-256 hash preimage match) rather than the opposite account's statement.
+ */
+function wasImportedFromSameStatementAccount(
+  existing: {
+    externalRefHash: string | null;
+    accountId: string;
+    amount: string;
+    occurredAt: Date;
+    merchantRaw: string | null;
+    notes: string | null;
+  },
+  canonicalAccountId: string,
+): boolean {
+  if (!existing.externalRefHash) {
+    return false;
+  }
+  const utcDate = existing.occurredAt.toISOString().slice(0, 10);
+  const defaultType =
+    normalizeUuid(existing.accountId) === canonicalAccountId
+      ? TransactionType.EXPENSE
+      : TransactionType.INCOME;
+  const amount = formatMinorToMoney(parseMoneyToMinor(existing.amount));
+  const description = existing.merchantRaw ?? 'Bank entry';
+  const refPrefix = 'CSV Ref: ';
+  const ref = existing.notes?.startsWith(refPrefix) ? existing.notes.slice(refPrefix.length) : '';
+  const base = buildBaseRowFingerprint({
+    canonicalAccountId,
+    utcDate,
+    referenceNo: ref,
+    amount,
+    defaultType,
+    description,
+  });
+  return sha256Hex(base) === existing.externalRefHash;
+}
+
 @Injectable()
 export class CsvImportService {
   constructor(private readonly databaseService: DatabaseService) {}
 
   static computePreviewDigest(userId: string, accountId: string, csvContent: string): string {
     return sha256Hex(`${normalizeUuid(userId)}|${normalizeUuid(accountId)}|${csvContent}`);
+  }
+
+  /**
+   * Computes legacy un-suffixed hash for reference-free rows imported before occurrence
+   * suffixes (`#0`, `#1`) were introduced, preventing historical replays from double-charging.
+   */
+  static computeLegacyRefFreeHash(
+    accountId: string,
+    row: Pick<
+      CsvImportPreviewRowDto,
+      'occurredAt' | 'referenceNo' | 'amount' | 'direction' | 'description' | 'transactionType'
+    >,
+  ): string | null {
+    if (row.referenceNo.length > 0) {
+      return null;
+    }
+    const defaultType =
+      row.direction === 'CREDIT' || row.transactionType === TransactionType.INCOME
+        ? TransactionType.INCOME
+        : TransactionType.EXPENSE;
+    return sha256Hex(
+      buildBaseRowFingerprint({
+        canonicalAccountId: normalizeUuid(accountId),
+        utcDate: row.occurredAt.slice(0, 10),
+        referenceNo: '',
+        amount: formatMinorToMoney(parseMoneyToMinor(row.amount)),
+        defaultType,
+        description: row.description,
+      }),
+    );
   }
 
   async previewCsv(
@@ -102,44 +181,104 @@ export class CsvImportService {
       return { ...parsed, previewDigest };
     }
 
-    const hashes = parsed.validRows.map((r) => r.externalRefHash);
-    const existing = await this.databaseService.db
-      .select({ externalRefHash: transactions.externalRefHash })
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, canonicalUserId),
-          eq(transactions.accountId, canonicalAccountId),
-          inArray(transactions.externalRefHash, hashes),
-        ),
-      );
+    const hashesToCheck = new Set<string>();
+    const firstOccurrenceLegacyHashByRow = new Map<number, string>();
+    const seenLegacyBases = new Set<string>();
 
-    // Also detect already-committed incoming linked rows (stored with counterparty as accountId).
-    const existingIncoming = await this.databaseService.db
+    for (const row of parsed.validRows) {
+      hashesToCheck.add(row.externalRefHash);
+      const legacyHash = CsvImportService.computeLegacyRefFreeHash(canonicalAccountId, row);
+      if (legacyHash && !seenLegacyBases.has(legacyHash)) {
+        // Only the FIRST occurrence (#0) of a reference-free row may match a legacy un-suffixed hash.
+        seenLegacyBases.add(legacyHash);
+        firstOccurrenceLegacyHashByRow.set(row.rowNumber, legacyHash);
+        hashesToCheck.add(legacyHash);
+      }
+    }
+
+    const existingRows = await this.databaseService.db
       .select({ externalRefHash: transactions.externalRefHash })
       .from(transactions)
       .where(
         and(
           eq(transactions.userId, canonicalUserId),
-          eq(transactions.counterpartyAccountId, canonicalAccountId),
-          inArray(transactions.externalRefHash, hashes),
+          or(
+            eq(transactions.accountId, canonicalAccountId),
+            eq(transactions.counterpartyAccountId, canonicalAccountId),
+          ),
+          inArray(transactions.externalRefHash, Array.from(hashesToCheck)),
         ),
       );
 
     const existingSet = new Set(
-      [...existing, ...existingIncoming]
-        .map((e) => e.externalRefHash)
-        .filter((v): v is string => Boolean(v)),
+      existingRows.map((e) => e.externalRefHash).filter((v): v is string => Boolean(v)),
     );
     const seenInFile = new Set<string>();
 
+    // Also surface potential opposite-statement match candidates for review (never auto-skip in preview).
+    const existingLinked = await this.databaseService.db
+      .select({
+        id: transactions.id,
+        accountId: transactions.accountId,
+        counterpartyAccountId: transactions.counterpartyAccountId,
+        amount: transactions.amount,
+        currency: transactions.currency,
+        occurredAt: transactions.occurredAt,
+        merchantRaw: transactions.merchantRaw,
+        notes: transactions.notes,
+        externalRefHash: transactions.externalRefHash,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, canonicalUserId),
+          inArray(transactions.transactionType, [
+            TransactionType.TRANSFER,
+            TransactionType.CREDIT_CARD_PAYMENT,
+          ]),
+          or(
+            eq(transactions.accountId, canonicalAccountId),
+            eq(transactions.counterpartyAccountId, canonicalAccountId),
+          ),
+        ),
+      );
+
     const updatedValid = parsed.validRows.map((row) => {
-      const isDuplicate =
-        existingSet.has(row.externalRefHash) || seenInFile.has(row.externalRefHash);
+      const legacyHash = firstOccurrenceLegacyHashByRow.get(row.rowNumber);
+      const matchesExisting =
+        existingSet.has(row.externalRefHash) ||
+        (legacyHash !== undefined && existingSet.has(legacyHash));
+      const isDuplicate = matchesExisting || seenInFile.has(row.externalRefHash);
       seenInFile.add(row.externalRefHash);
+
+      const candidateIds = existingLinked
+        .filter((tx) => {
+          if (wasImportedFromSameStatementAccount(tx, canonicalAccountId)) {
+            return false;
+          }
+          const isIncomingOnSelected =
+            row.direction === 'CREDIT' &&
+            tx.counterpartyAccountId !== null &&
+            normalizeUuid(tx.counterpartyAccountId) === canonicalAccountId;
+          const isOutgoingOnSelected =
+            row.direction === 'DEBIT' && normalizeUuid(tx.accountId) === canonicalAccountId;
+          if (!isIncomingOnSelected && !isOutgoingOnSelected) {
+            return false;
+          }
+          return (
+            formatMinorToMoney(parseMoneyToMinor(tx.amount)) === row.amount &&
+            tx.currency.trim().toUpperCase() === row.currency &&
+            tx.occurredAt.toISOString().slice(0, 10) === row.occurredAt.slice(0, 10)
+          );
+        })
+        .map((tx) => tx.id);
+
       return {
         ...row,
         isDuplicate,
+        ...(candidateIds.length > 0 && !isDuplicate
+          ? { suggestedMatchTransactionIds: candidateIds }
+          : {}),
       };
     });
 
@@ -204,7 +343,15 @@ export class CsvImportService {
         counterpartyAccountId: rawDecision.counterpartyAccountId
           ? normalizeUuid(rawDecision.counterpartyAccountId)
           : undefined,
+        matchExistingTransactionId: rawDecision.matchExistingTransactionId
+          ? normalizeUuid(rawDecision.matchExistingTransactionId)
+          : undefined,
       };
+      if (normalized.matchExistingTransactionId && normalized.allowDuplicateTransfer) {
+        throw new BadRequestException(
+          `Row ${normalized.rowNumber}: cannot set both matchExistingTransactionId and allowDuplicateTransfer`,
+        );
+      }
       if (!normalized.skip) {
         const linked = isLinkedTransactionType(normalized.transactionType as TransactionType);
         if (linked && !normalized.counterpartyAccountId) {
@@ -215,6 +362,14 @@ export class CsvImportService {
         if (!linked && normalized.counterpartyAccountId) {
           throw new BadRequestException(
             `Row ${normalized.rowNumber}: ${normalized.transactionType} cannot specify a counterpartyAccountId`,
+          );
+        }
+        if (
+          !linked &&
+          (normalized.matchExistingTransactionId || normalized.allowDuplicateTransfer)
+        ) {
+          throw new BadRequestException(
+            `Row ${normalized.rowNumber}: match/duplicate flags apply only to TRANSFER or CREDIT_CARD_PAYMENT rows`,
           );
         }
       }
@@ -229,6 +384,8 @@ export class CsvImportService {
         resolvedType: TransactionType;
         payerAccountId: string;
         receiverAccountId: string | null;
+        matchExistingTransactionId?: string;
+        allowDuplicateTransfer: boolean;
       }
     > = [];
 
@@ -265,7 +422,6 @@ export class CsvImportService {
             `Row ${row.rowNumber}: counterpartyAccountId must differ from target account`,
           );
         }
-        // Resolve canonical payer/receiver from statement direction so incoming transfers credit the selected account.
         if (direction === 'DEBIT') {
           payerAccountId = canonicalAccountId;
           receiverAccountId = counterpartyId;
@@ -280,6 +436,8 @@ export class CsvImportService {
         resolvedType,
         payerAccountId,
         receiverAccountId,
+        matchExistingTransactionId: decision?.matchExistingTransactionId,
+        allowDuplicateTransfer: decision?.allowDuplicateTransfer ?? false,
       });
     }
 
@@ -364,13 +522,92 @@ export class CsvImportService {
         }
       }
 
-      // Paired-statement reconciliation: match incoming/outgoing linked observations against
-      // already-committed movements between the same accounts so importing both statements records ONE movement.
-      let pairedMatchedSkipped = 0;
-      const rowsToInsert: typeof toImport = [];
-      const linkedCandidates = toImport.filter((r) => r.receiverAccountId !== null);
+      // Re-check legacy reference-free hashes UNDER the account row lock to close concurrent races.
+      // Only the FIRST occurrence (`#0`) of a reference-free row may match a single legacy un-suffixed hash.
+      let legacyDupSkipped = 0;
+      const legacyCheckRows = toImport
+        .map((r) => {
+          const legacyHash = CsvImportService.computeLegacyRefFreeHash(canonicalAccountId, r);
+          if (!legacyHash) return null;
+          const base = buildBaseRowFingerprint({
+            canonicalAccountId,
+            utcDate: r.occurredAt.slice(0, 10),
+            referenceNo: '',
+            amount: formatMinorToMoney(parseMoneyToMinor(r.amount)),
+            defaultType:
+              r.direction === 'CREDIT' || r.transactionType === TransactionType.INCOME
+                ? TransactionType.INCOME
+                : TransactionType.EXPENSE,
+            description: r.description,
+          });
+          const isFirstOccurrence = sha256Hex(`${base}#0`) === r.externalRefHash;
+          return isFirstOccurrence ? { row: r, legacyHash } : null;
+        })
+        .filter((x): x is { row: (typeof toImport)[number]; legacyHash: string } => x !== null);
 
-      const unconsumedExistingByKey = new Map<string, string[]>();
+      const lockedLegacySet = new Set<string>();
+      const firstOccurrenceLegacyByRow = new Map<number, string>();
+      if (legacyCheckRows.length > 0) {
+        for (const entry of legacyCheckRows) {
+          firstOccurrenceLegacyByRow.set(entry.row.rowNumber, entry.legacyHash);
+        }
+        const legacyExisting = await tx
+          .select({ externalRefHash: transactions.externalRefHash })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.userId, canonicalUserId),
+              or(
+                eq(transactions.accountId, canonicalAccountId),
+                eq(transactions.counterpartyAccountId, canonicalAccountId),
+              ),
+              inArray(
+                transactions.externalRefHash,
+                legacyCheckRows.map((x) => x.legacyHash),
+              ),
+            ),
+          );
+        for (const e of legacyExisting) {
+          if (e.externalRefHash) lockedLegacySet.add(e.externalRefHash);
+        }
+      }
+
+      const afterLegacy: typeof toImport = [];
+      for (const row of toImport) {
+        const legacyHash = firstOccurrenceLegacyByRow.get(row.rowNumber);
+        if (legacyHash && lockedLegacySet.has(legacyHash)) {
+          legacyDupSkipped += 1;
+          continue;
+        }
+        afterLegacy.push(row);
+      }
+
+      // Explicit paired-statement reconciliation:
+      // - Same-statement rows with distinct reference numbers ALWAYS post as separate movements.
+      // - Opposite-statement candidates are matched ONLY via explicit matchExistingTransactionId;
+      //   if unconfirmed and ambiguous, raise 409 Conflict listing candidate IDs instead of guessing.
+      let pairedMatchedSkipped = 0;
+      const rowsToInsert: typeof afterLegacy = [];
+      const linkedCandidates = afterLegacy.filter((r) => r.receiverAccountId !== null);
+
+      const existingLinkedById = new Map<
+        string,
+        {
+          id: string;
+          transactionType: string;
+          accountId: string;
+          counterpartyAccountId: string | null;
+          amount: string;
+          currency: string;
+          occurredAt: Date;
+          merchantRaw: string | null;
+          notes: string | null;
+          externalRefHash: string | null;
+          canonicalKey: string;
+        }
+      >();
+      const existingLinkedByKey = new Map<string, string[]>();
+
       if (linkedCandidates.length > 0) {
         const existingLinked = await tx
           .select({
@@ -381,6 +618,8 @@ export class CsvImportService {
             amount: transactions.amount,
             currency: transactions.currency,
             occurredAt: transactions.occurredAt,
+            merchantRaw: transactions.merchantRaw,
+            notes: transactions.notes,
             externalRefHash: transactions.externalRefHash,
           })
           .from(transactions)
@@ -406,13 +645,19 @@ export class CsvImportService {
             currency: existing.currency,
             utcDate: existing.occurredAt.toISOString().slice(0, 10),
           });
-          const bucket = unconsumedExistingByKey.get(key) ?? [];
-          bucket.push(existing.id);
-          unconsumedExistingByKey.set(key, bucket);
+          const canonicalId = normalizeUuid(existing.id);
+          existingLinkedById.set(canonicalId, { ...existing, canonicalKey: key });
+          // Only treat opposite-statement (or manually entered) rows as paired-statement candidates.
+          if (!wasImportedFromSameStatementAccount(existing, canonicalAccountId)) {
+            const bucket = existingLinkedByKey.get(key) ?? [];
+            bucket.push(canonicalId);
+            existingLinkedByKey.set(key, bucket);
+          }
         }
       }
 
-      for (const row of toImport) {
+      const matchedIdsInBatch = new Set<string>();
+      for (const row of afterLegacy) {
         if (row.receiverAccountId) {
           const key = buildCanonicalMovementKey({
             transactionType: row.resolvedType,
@@ -422,11 +667,33 @@ export class CsvImportService {
             currency: row.currency,
             utcDate: row.occurredAt.slice(0, 10),
           });
-          const pool = unconsumedExistingByKey.get(key);
-          if (pool && pool.length > 0) {
-            pool.shift();
+
+          if (row.matchExistingTransactionId) {
+            const candidate = existingLinkedById.get(row.matchExistingTransactionId);
+            if (!candidate || candidate.canonicalKey !== key) {
+              throw new BadRequestException(
+                `Row ${row.rowNumber}: matchExistingTransactionId does not match an owned ${row.resolvedType} with identical accounts, amount, currency, and date`,
+              );
+            }
+            if (matchedIdsInBatch.has(row.matchExistingTransactionId)) {
+              throw new ConflictException(
+                `Row ${row.rowNumber}: existing transaction ${row.matchExistingTransactionId} was already matched by another row in this import`,
+              );
+            }
+            matchedIdsInBatch.add(row.matchExistingTransactionId);
             pairedMatchedSkipped += 1;
             continue;
+          }
+
+          if (!row.allowDuplicateTransfer) {
+            const oppositeCandidates = (existingLinkedByKey.get(key) ?? []).filter(
+              (id) => !matchedIdsInBatch.has(id),
+            );
+            if (oppositeCandidates.length > 0) {
+              throw new ConflictException(
+                `Row ${row.rowNumber}: potential paired-statement match found (${oppositeCandidates.join(', ')}). Re-submit with matchExistingTransactionId to link without double-posting, or allowDuplicateTransfer: true to record as a separate movement.`,
+              );
+            }
           }
         }
         rowsToInsert.push(row);
@@ -436,7 +703,7 @@ export class CsvImportService {
       if (rowsToInsert.length === 0) {
         result = {
           importedCount: 0,
-          skippedDuplicateCount: preview.duplicateCount + pairedMatchedSkipped,
+          skippedDuplicateCount: preview.duplicateCount + legacyDupSkipped + pairedMatchedSkipped,
           rejectedCount: preview.rejectedRows.length + skippedByReview,
         };
       } else {
@@ -479,9 +746,7 @@ export class CsvImportService {
             counterpartyAccountId: row.counterpartyAccountId ?? undefined,
             transactionType: row.transactionType as TransactionType,
             amount: row.amount,
-            currency: row.currency.trim() as CsvImportCommitResultDto extends never
-              ? never
-              : (typeof SUPPORTED_CURRENCY_CODES)[number],
+            currency: row.currency.trim() as (typeof SUPPORTED_CURRENCY_CODES)[number],
             occurredAt: row.occurredAt.toISOString(),
           });
           for (const [accId, delta] of rowDeltas.entries()) {
@@ -506,7 +771,7 @@ export class CsvImportService {
         result = {
           importedCount: acceptedRows.length,
           skippedDuplicateCount:
-            preview.duplicateCount + pairedMatchedSkipped + conflictSkippedCount,
+            preview.duplicateCount + legacyDupSkipped + pairedMatchedSkipped + conflictSkippedCount,
           rejectedCount: preview.rejectedRows.length + skippedByReview,
         };
       }
@@ -644,7 +909,14 @@ export class CsvImportService {
 
       // Reference-free rows receive a deterministic per-file occurrence index so two legitimate
       // identical purchases are both shown for review while replaying the same file still deduplicates.
-      const baseFingerprint = `${canonicalAccountId}|${rawDate}|${referenceNo}|${amount}|${transactionType}|${description}`;
+      const baseFingerprint = buildBaseRowFingerprint({
+        canonicalAccountId,
+        utcDate: rawDate,
+        referenceNo,
+        amount,
+        defaultType: transactionType,
+        description,
+      });
       let hashInput = baseFingerprint;
       if (referenceNo.length === 0) {
         const occ = refFreeOccurrence.get(baseFingerprint) ?? 0;

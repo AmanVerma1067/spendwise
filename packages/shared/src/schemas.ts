@@ -230,6 +230,8 @@ export const CsvImportRowDecisionSchema = z
     ]),
     counterpartyAccountId: z.string().uuid().optional(),
     skip: z.boolean().optional(),
+    matchExistingTransactionId: z.string().uuid().optional(),
+    allowDuplicateTransfer: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     const needsCounterparty =
@@ -241,6 +243,13 @@ export const CsvImportRowDecisionSchema = z
         code: z.ZodIssueCode.custom,
         path: ['counterpartyAccountId'],
         message: 'Transfers and credit card payments require a counterpartyAccountId',
+      });
+    }
+    if (data.matchExistingTransactionId && data.allowDuplicateTransfer) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['matchExistingTransactionId'],
+        message: 'Cannot both match an existing transaction and allow a duplicate transfer',
       });
     }
   });

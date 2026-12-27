@@ -6,11 +6,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
-import { BadRequestException } from '@nestjs/common';
-import { AccountType, AccountWallTag, RecurringCadence, TransactionType } from '@spendwise/shared';
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { AccountType, AccountWallTag, TransactionType } from '@spendwise/shared';
 import type { Pool } from 'pg';
 import { AccountsService } from '../../src/modules/accounts/accounts.service';
 import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
+import { sha256Hex } from '../../src/modules/auth/crypto.util';
 import { CreditService } from '../../src/modules/credit/credit.service';
 import { CsvImportService } from '../../src/modules/documents/csv-import.service';
 import { LedgerService } from '../../src/modules/ledger/ledger.service';
@@ -131,12 +132,31 @@ describe('Astra review regression suite (P0-01, P0-02, P0-03, P1)', () => {
       });
       assert.equal(c1.importedCount, 1);
 
-      // 2. Now import the DEBIT side on Sender statement -> MUST match existing transfer (0 new inserts!)
+      // 2. Now import the DEBIT side on Sender statement -> MUST raise 409 listing candidate ID until confirmed
       const debitCsv = [
         'txn_date,description,reference_no,debit_amount,credit_amount,currency',
         '2026-11-05,NEFT TO SAVINGS,REF-S1,10.00,,INR',
       ].join('\n');
       const p2 = await csv.previewCsv(userId, senderId, debitCsv);
+      assert.equal(p2.validRows[0]?.suggestedMatchTransactionIds?.length, 1);
+      const candidateId = p2.validRows[0]!.suggestedMatchTransactionIds![0]!;
+
+      await assert.rejects(
+        () =>
+          csv.commitCsv(userId, senderId, debitCsv, undefined, {
+            previewDigest: p2.previewDigest,
+            rowDecisions: [
+              {
+                rowNumber: 2,
+                transactionType: TransactionType.TRANSFER,
+                counterpartyAccountId: receiverId,
+              },
+            ],
+          }),
+        ConflictException,
+      );
+
+      // Confirm explicit matchExistingTransactionId -> 0 new inserts, 1 matched
       const c2 = await csv.commitCsv(userId, senderId, debitCsv, undefined, {
         previewDigest: p2.previewDigest,
         rowDecisions: [
@@ -144,6 +164,7 @@ describe('Astra review regression suite (P0-01, P0-02, P0-03, P1)', () => {
             rowNumber: 2,
             transactionType: TransactionType.TRANSFER,
             counterpartyAccountId: receiverId,
+            matchExistingTransactionId: candidateId,
           },
         ],
       });
@@ -471,6 +492,133 @@ describe('Astra review regression suite (P0-01, P0-02, P0-03, P1)', () => {
 
       const octSummary = await analytics.getMonthlySummary(userId, '2026-10');
       assert.equal(octSummary.totalIncome, '12000000000000000.00');
+    } finally {
+      await dbSvc.onModuleDestroy();
+    }
+  });
+
+  it('keeps two genuine same-payer same-day transfers with distinct references (PAY1 & PAY2 -> 80/20)', async () => {
+    const userId = await seedUser();
+    const senderId = await seedAccount(
+      userId,
+      'Sender',
+      AccountType.BANK_CHECKING,
+      AccountWallTag.INCOME_BILLS,
+      '100.00',
+    );
+    const receiverId = await seedAccount(
+      userId,
+      'Receiver',
+      AccountType.BANK_SAVINGS,
+      AccountWallTag.EMERGENCY_SHIELD,
+      '0.00',
+    );
+
+    const dbSvc = createIsolatedDatabaseService(testDbUrl, `sw_pay2_${randomUUID().slice(0, 8)}`);
+    const csv = new CsvImportService(dbSvc);
+
+    try {
+      const file1 = [
+        'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+        '2026-11-02,Transfer 1,PAY1,10.00,,INR',
+      ].join('\n');
+      const p1 = await csv.previewCsv(userId, senderId, file1);
+      const c1 = await csv.commitCsv(userId, senderId, file1, undefined, {
+        previewDigest: p1.previewDigest,
+        rowDecisions: [
+          {
+            rowNumber: 2,
+            transactionType: TransactionType.TRANSFER,
+            counterpartyAccountId: receiverId,
+          },
+        ],
+      });
+      assert.equal(c1.importedCount, 1);
+
+      const file2 = [
+        'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+        '2026-11-02,Transfer 2,PAY2,10.00,,INR',
+      ].join('\n');
+      const p2 = await csv.previewCsv(userId, senderId, file2);
+      assert.equal(p2.validRows[0]?.suggestedMatchTransactionIds, undefined);
+      const c2 = await csv.commitCsv(userId, senderId, file2, undefined, {
+        previewDigest: p2.previewDigest,
+        rowDecisions: [
+          {
+            rowNumber: 2,
+            transactionType: TransactionType.TRANSFER,
+            counterpartyAccountId: receiverId,
+          },
+        ],
+      });
+      assert.equal(c2.importedCount, 1);
+
+      const balRes = await observerPool.query<{ name: string; bal: string }>(
+        `SELECT name, current_balance::text AS bal FROM accounts WHERE user_id = $1`,
+        [userId],
+      );
+      const bals = new Map(balRes.rows.map((r) => [r.name, r.bal]));
+      assert.equal(bals.get('Sender'), '80.00');
+      assert.equal(bals.get('Receiver'), '20.00');
+    } finally {
+      await dbSvc.onModuleDestroy();
+    }
+  });
+
+  it('recognizes historical un-suffixed reference-free hash so legacy replay does not double-charge', async () => {
+    const userId = await seedUser();
+    const accId = await seedAccount(
+      userId,
+      'Checking',
+      AccountType.BANK_CHECKING,
+      AccountWallTag.INCOME_BILLS,
+      '90.00',
+    );
+    const legacyHash = sha256Hex(`${accId}|2026-11-02||10.00|EXPENSE|Tea`);
+    await observerPool.query(
+      `INSERT INTO transactions (user_id, account_id, transaction_type, amount, currency, occurred_at, merchant_raw, external_ref_hash)
+       VALUES ($1, $2, 'EXPENSE', 10.00, 'INR', '2026-11-02T00:00:00Z', 'Tea', $3)`,
+      [userId, accId, legacyHash],
+    );
+
+    const dbSvc = createIsolatedDatabaseService(testDbUrl, `sw_legf_${randomUUID().slice(0, 8)}`);
+    const csv = new CsvImportService(dbSvc);
+
+    try {
+      const oneTea = [
+        'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+        '2026-11-02,Tea,,10.00,,INR',
+      ].join('\n');
+      const p1 = await csv.previewCsv(userId, accId, oneTea);
+      assert.equal(p1.duplicateCount, 1);
+      const c1 = await csv.commitCsv(userId, accId, oneTea, undefined, {
+        previewDigest: p1.previewDigest,
+        rowDecisions: [],
+      });
+      assert.equal(c1.importedCount, 0);
+      assert.equal(c1.skippedDuplicateCount, 1);
+
+      const twoTeas = [
+        'txn_date,description,reference_no,debit_amount,credit_amount,currency',
+        '2026-11-02,Tea,,10.00,,INR',
+        '2026-11-02,Tea,,10.00,,INR',
+      ].join('\n');
+      const p2 = await csv.previewCsv(userId, accId, twoTeas);
+      assert.equal(p2.duplicateCount, 1);
+      assert.equal(p2.validRows[0]?.isDuplicate, true);
+      assert.equal(p2.validRows[1]?.isDuplicate, false);
+      const c2 = await csv.commitCsv(userId, accId, twoTeas, undefined, {
+        previewDigest: p2.previewDigest,
+        rowDecisions: [{ rowNumber: 3, transactionType: TransactionType.EXPENSE }],
+      });
+      assert.equal(c2.importedCount, 1);
+      assert.equal(c2.skippedDuplicateCount, 1);
+
+      const bal = await observerPool.query<{ bal: string }>(
+        `SELECT current_balance::text AS bal FROM accounts WHERE id = $1`,
+        [accId],
+      );
+      assert.equal(bal.rows[0]!.bal, '80.00'); // 90 - 10 (only the 2nd genuine tea posted!)
     } finally {
       await dbSvc.onModuleDestroy();
     }

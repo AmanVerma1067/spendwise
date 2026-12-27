@@ -119,6 +119,8 @@ export class DocumentsController {
               },
               counterpartyAccountId: { type: 'string', format: 'uuid' },
               skip: { type: 'boolean' },
+              matchExistingTransactionId: { type: 'string', format: 'uuid' },
+              allowDuplicateTransfer: { type: 'boolean' },
             },
           },
         },

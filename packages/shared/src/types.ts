@@ -359,6 +359,7 @@ export interface CsvImportPreviewRowDto {
   externalRefHash: string;
   isDuplicate: boolean;
   needsReview?: boolean;
+  suggestedMatchTransactionIds?: string[];
 }
 
 export interface CsvImportRejectedRowDto {
