@@ -57,7 +57,7 @@ erDiagram
 
 ### `transactions` (Deterministic Ledger)
 
-- Columns: `id (uuid PK)`, `user_id (FK)`, `account_id (FK -> accounts.id)`, `counterparty_account_id (FK nullable -> accounts.id)`, `category_id (FK nullable -> categories.id)`, `merchant_id (FK nullable -> merchant_master.id)`, `transaction_type (enum: TransactionType)`, `amount (NUMERIC(18,2) NOT NULL)`, `currency (char(3) NOT NULL)`, `occurred_at (timestamptz NOT NULL)`, `merchant_raw (text)`, `notes (text)`, `ingestion_batch_id (FK nullable)`, `external_ref_hash (text nullable)`, `created_at`, `updated_at`.
+- Columns: `id (uuid PK)`, `user_id (FK)`, `account_id (FK -> accounts.id)`, `counterparty_account_id (FK nullable -> accounts.id)`, `category_id (FK nullable -> categories.id)`, `merchant_id (FK nullable -> merchant_master.id)`, `transaction_type (enum: TransactionType)`, `amount (NUMERIC(18,2) NOT NULL)`, `currency (char(3) NOT NULL)`, `occurred_at (timestamptz NOT NULL)`, `merchant_raw (text)`, `notes (text)`, `external_ref_hash (text nullable)`, `created_at`, `updated_at`.
 - Constraints:
   - `CHECK (amount > 0)`
   - `CHECK (counterparty_account_id IS NULL OR counterparty_account_id <> account_id)`
@@ -88,8 +88,15 @@ erDiagram
 
 ## 4. Phase 3 Tables (ETL, MDM & pgvector RAG)
 
-- **`ingestion_batches`:** `id (uuid PK)`, `user_id (FK)`, `account_id (FK)`, `document_id (FK)`, `file_sha256 (text)`, `status (enum: IngestionBatchStatus)`, `total_rows (int)`, `curated_rows (int)`, `quarantined_rows (int)`, `created_at`. Unique `(user_id, account_id, file_sha256)`.
-- **`ingestion_staging_rows` & `ingestion_quarantine_rows`:** Separate clean parsed candidates from malformed rows (`raw_row_json`, `error_code`, `error_message`, `resolved_at`).
+Migration [0007](../../apps/api/drizzle/0007_statement_ingestion.sql) adds three tables. All reads and mutations scope IDs to the authenticated owner. The existing ledger stays authoritative.
+
+- **`ingestion_batches`** references the account and vault document. Unique `(user_id, account_id, file_sha256)` prevents concurrent identical uploads. The batch records parser version, currency, optional balances, status, failure and timestamps. Counts distinguish all input rows, valid staged rows, open quarantine rows and curated observations. Dismissals are retained in quarantine history.
+- **`ingestion_staging_rows`** records the source position, UTC date, raw description and reference, debit or credit, exact positive amount, currency, optional running balance, current and historical fingerprints. The reviewed type and transaction ID become durable at commit. Multiple observations can point to one transaction, so lineage runs through staging instead of a single batch ID on the ledger.
+- **`ingestion_quarantine_rows`** keeps original parsed fields as JSON, editable canonical fields, error code and message, resolution, reason and time. FIXED retains evidence even when the repaired row also appears in staging. Each row table enforces unique `(user_id, batch_id, row_number)`.
+- **Lock order** for posting is request advisory lock, owned batch, then owned accounts in ascending ID order. Rebuild the reconciliation snapshot under lock. Insertions, movement links, balance changes, completion status and the replay response commit together. See the [worked example](../roadmap/phase-3-1-learning.md).
+
+The remaining tables are planned for subsequent milestones.
+
 - **`merchant_master` & `merchant_aliases` & `merchant_audit_logs`:** Golden records, normalized aliases, `pg_trgm` GIN index on `alias_normalized`, survivorship rules, and merge audit trails.
 - **`document_chunks`:** `id (uuid PK)`, `user_id (FK)`, `document_id (FK)`, `chunk_index (int)`, `content_text (text)`, `embedding (vector(768))` (sized for `gemini-embedding-001` at 768 Matryoshka dims to conserve free-tier DB storage) with `HNSW` index and strict `user_id` pre-filtering.
 
