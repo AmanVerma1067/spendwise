@@ -2,6 +2,10 @@
  * Deterministic integer minor-unit (paise/cents) helpers using BigInt.
  * Prevents IEEE-754 floating-point drift across ledger and balance math.
  */
+
+/** Maximum value fitting PostgreSQL NUMERIC(18, 2) in minor units (16 integer + 2 fraction digits). */
+export const MAX_NUMERIC_18_2_MINOR = 999999999999999999n;
+
 export function parseMoneyToMinor(value: string): bigint {
   const trimmed = value.trim();
   const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed);

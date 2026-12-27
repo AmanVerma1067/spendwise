@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { type CategoryDto, CategoryKind, type CreateCategoryDto } from '@spendwise/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
+import { extractPgErrorCode } from '../../common/utils/pg-error.util';
 import { DatabaseService } from '../../database/database.service';
 import { categories } from '../../database/schema';
 
@@ -49,8 +50,7 @@ export class CategoriesService {
       }
       return this.toDto(created);
     } catch (err) {
-      const code = (err as { code?: string }).code;
-      if (code === '23505') {
+      if (extractPgErrorCode(err) === '23505') {
         throw new ConflictException('Category already exists');
       }
       throw err;

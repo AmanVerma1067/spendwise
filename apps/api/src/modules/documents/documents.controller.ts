@@ -1,8 +1,26 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiHeader,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import {
   type CreatePresignedUploadDto,
   CreatePresignedUploadSchema,
+  type CsvImportCommitRequestDto,
+  CsvImportCommitRequestSchema,
   type CsvImportCommitResultDto,
   type CsvImportPreviewDto,
   type CsvImportRequestDto,
@@ -53,6 +71,19 @@ export class DocumentsController {
 
   @Post('csv/preview')
   @ApiOperation({ summary: 'Parse bank statement CSV, flag malformed rows, and detect duplicates' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['accountId', 'csvContent'],
+      properties: {
+        accountId: { type: 'string', format: 'uuid' },
+        csvContent: { type: 'string', maxLength: 2097152 },
+      },
+    },
+  })
+  @ApiResponse({ status: 201, description: 'Parsed CSV preview with previewDigest' })
+  @ApiResponse({ status: 400, description: 'Malformed CSV or invalid account input' })
+  @ApiResponse({ status: 404, description: 'Target account not found' })
   async previewCsv(
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodValidationPipe(CsvImportRequestSchema)) dto: CsvImportRequestDto,
@@ -61,11 +92,59 @@ export class DocumentsController {
   }
 
   @Post('csv/commit')
-  @ApiOperation({ summary: 'Commit non-duplicate valid CSV rows atomically to ledger' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'Client-generated UUID ensuring retry safety for CSV commits',
+  })
+  @ApiOperation({ summary: 'Commit reviewed non-duplicate CSV rows atomically to ledger' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['accountId', 'csvContent', 'previewDigest'],
+      properties: {
+        accountId: { type: 'string', format: 'uuid' },
+        csvContent: { type: 'string', maxLength: 2097152 },
+        previewDigest: { type: 'string', pattern: '^[a-fA-F0-9]{64}$' },
+        rowDecisions: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['rowNumber', 'transactionType'],
+            properties: {
+              rowNumber: { type: 'integer', minimum: 2 },
+              transactionType: {
+                type: 'string',
+                enum: ['INCOME', 'EXPENSE', 'TRANSFER', 'CREDIT_CARD_PAYMENT'],
+              },
+              counterpartyAccountId: { type: 'string', format: 'uuid' },
+              skip: { type: 'boolean' },
+              matchExistingTransactionId: { type: 'string', format: 'uuid' },
+              allowDuplicateTransfer: { type: 'boolean' },
+            },
+          },
+        },
+      },
+    },
+  })
+  @ApiResponse({ status: 201, description: 'Accepted row counts written atomically' })
+  @ApiResponse({
+    status: 400,
+    description: 'Missing/contradictory review decisions or invalid policy',
+  })
+  @ApiResponse({ status: 404, description: 'Target or counterparty account not found' })
+  @ApiResponse({
+    status: 409,
+    description: 'Stale previewDigest or Idempotency-Key payload conflict',
+  })
   async commitCsv(
     @CurrentUser() user: AuthenticatedUser,
-    @Body(new ZodValidationPipe(CsvImportRequestSchema)) dto: CsvImportRequestDto,
+    @Body(new ZodValidationPipe(CsvImportCommitRequestSchema)) dto: CsvImportCommitRequestDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<CsvImportCommitResultDto> {
-    return this.csvImportService.commitCsv(user.id, dto.accountId, dto.csvContent);
+    return this.csvImportService.commitCsv(user.id, dto.accountId, dto.csvContent, idempotencyKey, {
+      previewDigest: dto.previewDigest,
+      rowDecisions: dto.rowDecisions,
+    });
   }
 }

@@ -1,16 +1,21 @@
 import { Injectable } from '@nestjs/common';
 import {
-  AccountType,
-  AccountWallTag,
   type CategorySpendDto,
   type MonthlySummaryDto,
   type SafeToSpendDto,
   TransactionType,
 } from '@spendwise/shared';
-import { and, eq, gte, lt } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import {
+  collectPledgedFdIds,
+  isCreditCardAccount,
+  isLiquidCheckingAccount,
+  isLiquidEmergencyAccount,
+  splitCreditCardBalance,
+} from '../../common/utils/account-policy.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import { DatabaseService } from '../../database/database.service';
-import { accounts, categories, transactions, users } from '../../database/schema';
+import { accounts, categories, recurringRules, transactions, users } from '../../database/schema';
 
 export interface SummaryTxInput {
   transactionType: string;
@@ -26,8 +31,10 @@ export interface SummaryCategoryInput {
 }
 
 export interface SafeToSpendAccountInput {
+  id?: string;
   accountType: string;
   wallTag: string;
+  collateralFdAccountId?: string | null;
   currentBalance: string;
   isArchived: boolean;
 }
@@ -44,26 +51,38 @@ export class AnalyticsService {
     const start = new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
     const end = new Date(Date.UTC(year, monthIndex + 1, 1, 0, 0, 0, 0));
 
-    const [[userRow], txRows, catRows] = await Promise.all([
-      this.databaseService.db
-        .select({ defaultCurrency: users.defaultCurrency })
-        .from(users)
-        .where(eq(users.id, userId))
-        .limit(1),
+    const [userRow] = await this.databaseService.db
+      .select({ defaultCurrency: users.defaultCurrency })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    const reportingCurrency = userRow?.defaultCurrency.trim() ?? 'INR';
+
+    const [groupedRows, catRows] = await Promise.all([
+      // SQL GROUP BY returns one row per (transaction_type, category_id) instead of transferring
+      // every individual transaction over the wire; keeps currency strictly filtered.
       this.databaseService.db
         .select({
           transactionType: transactions.transactionType,
-          amount: transactions.amount,
+          // Keep PostgreSQL's unbounded numeric sum as text so sums > NUMERIC(18,2) never overflow.
+          amount: sql<string>`COALESCE(SUM(${transactions.amount}), 0)::text`,
           categoryId: transactions.categoryId,
         })
         .from(transactions)
         .where(
           and(
             eq(transactions.userId, userId),
+            eq(transactions.currency, reportingCurrency),
+            inArray(transactions.transactionType, [
+              TransactionType.INCOME,
+              TransactionType.EXPENSE,
+            ]),
             gte(transactions.occurredAt, start),
             lt(transactions.occurredAt, end),
           ),
-        ),
+        )
+        .groupBy(transactions.transactionType, transactions.categoryId),
       this.databaseService.db
         .select({
           id: categories.id,
@@ -77,14 +96,18 @@ export class AnalyticsService {
 
     return AnalyticsService.computeMonthlySummary(
       targetMonth,
-      userRow?.defaultCurrency.trim() ?? 'INR',
-      txRows,
+      reportingCurrency,
+      groupedRows,
       catRows,
     );
   }
 
   async getSafeToSpend(userId: string, asOfDate = new Date()): Promise<SafeToSpendDto> {
-    const [[userRow], accountRows] = await Promise.all([
+    const endOfMonth = new Date(
+      Date.UTC(asOfDate.getUTCFullYear(), asOfDate.getUTCMonth() + 1, 0, 23, 59, 59, 999),
+    );
+
+    const [[userRow], accountRows, dueRuleRows] = await Promise.all([
       this.databaseService.db
         .select({ defaultCurrency: users.defaultCurrency })
         .from(users)
@@ -92,19 +115,63 @@ export class AnalyticsService {
         .limit(1),
       this.databaseService.db
         .select({
+          id: accounts.id,
           accountType: accounts.accountType,
           wallTag: accounts.wallTag,
+          collateralFdAccountId: accounts.collateralFdAccountId,
           currentBalance: accounts.currentBalance,
+          currency: accounts.currency,
           isArchived: accounts.isArchived,
         })
         .from(accounts)
         .where(and(eq(accounts.userId, userId), eq(accounts.isArchived, false))),
+      // Upcoming unpaid recurring obligations due before end of current UTC month.
+      // Only deduct obligations funded from liquid INCOME_BILLS checking accounts.
+      this.databaseService.db
+        .select({
+          accountId: recurringRules.accountId,
+          amount: recurringRules.amount,
+          currency: recurringRules.currency,
+          transactionType: recurringRules.transactionType,
+        })
+        .from(recurringRules)
+        .where(
+          and(
+            eq(recurringRules.userId, userId),
+            eq(recurringRules.isActive, true),
+            lte(recurringRules.nextDueAt, endOfMonth),
+          ),
+        ),
     ]);
+
+    const currency = userRow?.defaultCurrency.trim() ?? 'INR';
+    const matchingAccounts = accountRows.filter(
+      (a) => a.currency.trim().toUpperCase() === currency.toUpperCase(),
+    );
+    const pledgedFdIds = collectPledgedFdIds(matchingAccounts);
+    const checkingAccountIds = new Set(
+      matchingAccounts
+        .filter((a) => isLiquidCheckingAccount(a, pledgedFdIds))
+        .map((a) => a.id.trim().toLowerCase()),
+    );
+
+    let upcomingUnpaidMinor = 0n;
+    for (const rule of dueRuleRows) {
+      if (rule.currency.trim().toUpperCase() !== currency.toUpperCase()) continue;
+      if (!checkingAccountIds.has(rule.accountId.trim().toLowerCase())) continue;
+      if (
+        rule.transactionType === TransactionType.EXPENSE ||
+        rule.transactionType === TransactionType.CREDIT_CARD_PAYMENT
+      ) {
+        upcomingUnpaidMinor += parseMoneyToMinor(rule.amount);
+      }
+    }
 
     return AnalyticsService.computeSafeToSpend(
       asOfDate,
-      userRow?.defaultCurrency.trim() ?? 'INR',
-      accountRows,
+      currency,
+      matchingAccounts,
+      upcomingUnpaidMinor,
     );
   }
 
@@ -182,27 +249,24 @@ export class AnalyticsService {
     asOfDate: Date,
     currency: string,
     accountRows: SafeToSpendAccountInput[],
+    upcomingUnpaidObligationsMinor = 0n,
   ): SafeToSpendDto {
     let checkingMinor = 0n;
     let emergencyMinor = 0n;
     let liabilityMinor = 0n;
 
+    const pledgedFdIds = collectPledgedFdIds(accountRows);
     for (const acc of accountRows) {
       if (acc.isArchived) continue;
       const balMinor = parseMoneyToMinor(acc.currentBalance);
-      const isCard =
-        acc.accountType === AccountType.CREDIT_CARD_UNSECURED ||
-        acc.accountType === AccountType.CREDIT_CARD_FD_BACKED ||
-        acc.wallTag === AccountWallTag.CREDIT_LIABILITY;
-
-      if (isCard) {
-        liabilityMinor += balMinor < 0n ? -balMinor : balMinor;
+      if (isCreditCardAccount(acc)) {
+        liabilityMinor += splitCreditCardBalance(balMinor).liabilityMinor;
         continue;
       }
 
-      if (acc.wallTag === AccountWallTag.INCOME_BILLS) {
+      if (isLiquidCheckingAccount(acc, pledgedFdIds)) {
         checkingMinor += balMinor;
-      } else if (acc.wallTag === AccountWallTag.EMERGENCY_SHIELD) {
+      } else if (isLiquidEmergencyAccount(acc, pledgedFdIds)) {
         emergencyMinor += balMinor;
       }
     }
@@ -213,7 +277,8 @@ export class AnalyticsService {
     const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     const remainingDaysInMonth = Math.max(1, daysInMonth - todayDay + 1);
 
-    const dailyMinor = checkingMinor > 0n ? checkingMinor / BigInt(remainingDaysInMonth) : 0n;
+    const spendableMinor = checkingMinor - upcomingUnpaidObligationsMinor;
+    const dailyMinor = spendableMinor > 0n ? spendableMinor / BigInt(remainingDaysInMonth) : 0n;
 
     return {
       currency,

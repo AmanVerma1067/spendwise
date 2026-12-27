@@ -29,7 +29,7 @@ export function sanitizeFilename(filename: string): string {
  * MinIO, Cloudflare R2, Supabase S3, and AWS S3 (max 300s expiry).
  */
 export function createS3PresignedUrl(
-  method: 'GET' | 'PUT',
+  method: 'GET' | 'PUT' | 'HEAD',
   objectKey: string,
   config: PresignConfig,
   expiresInSeconds = 300,

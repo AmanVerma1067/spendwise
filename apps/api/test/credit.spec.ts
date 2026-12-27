@@ -73,13 +73,14 @@ test('runDueRecurringRules uses deterministic idempotency key and advances nextD
   const dueDate = new Date('2026-12-10T09:00:00.000Z');
   const seenKeys: string[] = [];
   let updatedNextDue: Date | null = null;
+  let selectCall = 0;
 
-  const dbMock = {
-    db: {
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            orderBy: async () => [
+  const txMock = {
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          for: () => ({
+            limit: async () => [
               {
                 id: 'rule-1',
                 userId: 'user-1',
@@ -99,18 +100,34 @@ test('runDueRecurringRules uses deterministic idempotency key and advances nextD
           }),
         }),
       }),
-      update: () => ({
-        set: (values: { nextDueAt: Date }) => ({
-          where: async () => {
-            updatedNextDue = values.nextDueAt;
-          },
+    }),
+    update: () => ({
+      set: (values: { nextDueAt: Date }) => ({
+        where: async () => {
+          updatedNextDue = values.nextDueAt;
+        },
+      }),
+    }),
+  };
+
+  const dbMock = {
+    db: {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            orderBy: async () => {
+              selectCall += 1;
+              return selectCall === 1 ? [{ id: 'rule-1' }] : [];
+            },
+          }),
         }),
       }),
+      transaction: async <T>(cb: (tx: typeof txMock) => Promise<T>) => cb(txMock),
     },
   } as unknown as DatabaseService;
 
   const ledgerMock = {
-    createTransaction: async (_uid: string, _dto: unknown, key?: string) => {
+    createTransactionInTx: async (_tx: unknown, _uid: string, _dto: unknown, key?: string) => {
       if (key) seenKeys.push(key);
       return {};
     },
@@ -120,6 +137,29 @@ test('runDueRecurringRules uses deterministic idempotency key and advances nextD
   const res = await service.runDueRecurringRules(new Date('2026-12-14T00:00:00.000Z'));
 
   assert.equal(res.processed, 1);
+  assert.equal(res.failed, 0);
+  assert.equal(res.skipped, 0);
   assert.deepEqual(seenKeys, ['recurring:rule-1:2026-12-10T09:00:00.000Z']);
   assert.equal((updatedNextDue as Date | null)?.toISOString().slice(0, 7), '2027-01');
+});
+
+test('advanceNextDueAt clamps month-end and leap-day dates properly', () => {
+  assert.equal(
+    CreditService.advanceNextDueAt(new Date('2027-01-31T09:00:00.000Z'), RecurringCadence.MONTHLY)
+      .toISOString()
+      .slice(0, 10),
+    '2027-02-28',
+  );
+  assert.equal(
+    CreditService.advanceNextDueAt(new Date('2028-01-31T09:00:00.000Z'), RecurringCadence.MONTHLY)
+      .toISOString()
+      .slice(0, 10),
+    '2028-02-29',
+  );
+  assert.equal(
+    CreditService.advanceNextDueAt(new Date('2028-02-29T09:00:00.000Z'), RecurringCadence.YEARLY)
+      .toISOString()
+      .slice(0, 10),
+    '2029-02-28',
+  );
 });

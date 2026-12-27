@@ -17,10 +17,31 @@ export const DecimalMoneyStringSchema = z
   .string()
   .regex(/^-?\d+(\.\d{1,2})?$/, 'Must be a valid decimal monetary amount with up to 2 decimals');
 
+export const NonNegativeDecimalMoneyStringSchema = z
+  .string()
+  .regex(
+    /^\d+(\.\d{1,2})?$/,
+    'Must be a non-negative decimal monetary amount with up to 2 decimals',
+  );
+
 export const PositiveDecimalMoneyStringSchema = z
   .string()
   .regex(/^\d+(\.\d{1,2})?$/, 'Must be a positive decimal monetary amount with up to 2 decimals')
   .refine((val) => Number(val) > 0, 'Amount must be greater than zero');
+
+export const IsoCalendarDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD')
+  .refine((raw) => {
+    const [y, m, d] = raw.split('-').map(Number);
+    if (!y || !m || !d) return false;
+    const candidate = new Date(Date.UTC(y, m - 1, d));
+    return (
+      candidate.getUTCFullYear() === y &&
+      candidate.getUTCMonth() === m - 1 &&
+      candidate.getUTCDate() === d
+    );
+  }, 'Date must be a valid calendar date');
 
 export const CreateAccountSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -97,10 +118,7 @@ export const CreateBucketSchema = z.object({
   bucketType: z.nativeEnum(BucketType),
   name: z.string().trim().min(1).max(120),
   targetAmount: PositiveDecimalMoneyStringSchema,
-  targetDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Target date must be YYYY-MM-DD')
-    .optional(),
+  targetDate: IsoCalendarDateSchema.optional(),
 });
 
 export const SipProjectionRequestSchema = z.object({
@@ -115,7 +133,7 @@ export const XirrRequestSchema = z.object({
     .array(
       z.object({
         amount: z.number().refine((v) => v !== 0, 'Cashflow amount cannot be zero'),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+        date: IsoCalendarDateSchema,
       }),
     )
     .min(2),
@@ -135,7 +153,7 @@ export const CreateRecurringRuleSchema = z.object({
 });
 
 export const CreateSalaryRecordSchema = z.object({
-  payMonth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pay month must be YYYY-MM-DD'),
+  payMonth: IsoCalendarDateSchema,
   grossPay: PositiveDecimalMoneyStringSchema,
   basicPay: DecimalMoneyStringSchema.default('0.00'),
   allowances: DecimalMoneyStringSchema.default('0.00'),
@@ -143,7 +161,7 @@ export const CreateSalaryRecordSchema = z.object({
   epfEmployer: DecimalMoneyStringSchema.default('0.00'),
   professionalTax: DecimalMoneyStringSchema.default('0.00'),
   tdsDeducted: DecimalMoneyStringSchema.default('0.00'),
-  conditionalBonus: DecimalMoneyStringSchema.default('0.00'),
+  conditionalBonus: NonNegativeDecimalMoneyStringSchema.default('0.00'),
   netCredited: PositiveDecimalMoneyStringSchema,
 });
 
@@ -168,10 +186,7 @@ export const CreateInsurancePolicySchema = z.object({
   roomRentCap: z.string().trim().max(80).optional(),
   copayPct: z.number().min(0).max(100).optional(),
   waitingPeriodMonths: z.number().int().min(0).max(60).optional(),
-  renewalDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
+  renewalDate: IsoCalendarDateSchema.optional(),
   nomineeAdded: z.boolean().default(false),
 });
 
@@ -204,12 +219,62 @@ export const CreatePresignedUploadSchema = z.object({
     .optional(),
 });
 
+export const CsvImportRowDecisionSchema = z
+  .object({
+    rowNumber: z.number().int().min(2),
+    transactionType: z.enum([
+      TransactionType.INCOME,
+      TransactionType.EXPENSE,
+      TransactionType.TRANSFER,
+      TransactionType.CREDIT_CARD_PAYMENT,
+    ]),
+    counterpartyAccountId: z.string().uuid().optional(),
+    skip: z.boolean().optional(),
+    matchExistingTransactionId: z.string().uuid().optional(),
+    allowDuplicateTransfer: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const needsCounterparty =
+      !data.skip &&
+      (data.transactionType === TransactionType.TRANSFER ||
+        data.transactionType === TransactionType.CREDIT_CARD_PAYMENT);
+    if (needsCounterparty && !data.counterpartyAccountId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['counterpartyAccountId'],
+        message: 'Transfers and credit card payments require a counterpartyAccountId',
+      });
+    }
+    if (data.matchExistingTransactionId && data.allowDuplicateTransfer) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['matchExistingTransactionId'],
+        message: 'Cannot both match an existing transaction and allow a duplicate transfer',
+      });
+    }
+  });
+
 export const CsvImportRequestSchema = z.object({
   accountId: z.string().uuid(),
   csvContent: z
     .string()
     .min(1)
     .max(2 * 1024 * 1024),
+  previewDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
+  rowDecisions: z.array(CsvImportRowDecisionSchema).max(5000).optional(),
+});
+
+export const CsvImportCommitRequestSchema = z.object({
+  accountId: z.string().uuid(),
+  csvContent: z
+    .string()
+    .min(1)
+    .max(2 * 1024 * 1024),
+  previewDigest: z.string().regex(/^[a-f0-9]{64}$/i, 'previewDigest is required to commit CSV'),
+  rowDecisions: z.array(CsvImportRowDecisionSchema).max(5000).optional(),
 });
 
 export const RegisterSchema = z.object({
@@ -285,4 +350,6 @@ export type UpdateTaxChecklistDto = z.infer<typeof UpdateTaxChecklistSchema>;
 export type CreateInsurancePolicyDto = z.infer<typeof CreateInsurancePolicySchema>;
 export type UpsertEpfAccountDto = z.infer<typeof UpsertEpfAccountSchema>;
 export type CreatePresignedUploadDto = z.infer<typeof CreatePresignedUploadSchema>;
+export type CsvImportRowDecisionDto = z.infer<typeof CsvImportRowDecisionSchema>;
 export type CsvImportRequestDto = z.infer<typeof CsvImportRequestSchema>;
+export type CsvImportCommitRequestDto = z.infer<typeof CsvImportCommitRequestSchema>;

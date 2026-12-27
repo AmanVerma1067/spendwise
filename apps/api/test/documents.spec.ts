@@ -81,3 +81,37 @@ test('CsvImportService parses data/samples/sample_bank_statement.csv and detects
   assert.equal(secondPass.duplicateCount, 1);
   assert.equal(secondPass.validRows[0]?.isDuplicate, true);
 });
+
+test('CsvImportService handles RFC 4180 quoting, BOM, CRLF, multiline, strict dates, currency, and overflow', () => {
+  const csv =
+    '\uFEFFtxn_date,description,reference_no,debit_amount,credit_amount,currency\r\n' +
+    '2026-11-01,"Coffee, ""Roast""\nHouse",Q1,120.50,,INR\r\n' +
+    '2026-02-30,Impossible Feb Date,BAD-DATE,50.00,,INR\r\n' +
+    '2026-11-02,Wrong Currency,BAD-CUR,50.00,,USD\r\n' +
+    '2026-11-03,Truncated Currency,BAD-CUR2,50.00,,INVALID\r\n' +
+    '2026-11-04,Overflow Amount,BAD-AMT,10000000000000000.00,,INR\r\n' +
+    '2026-11-05,Short Row,BAD-COL,10.00\r\n';
+
+  const parsed = CsvImportService.parseCsvRows(
+    '11111111-1111-4111-8111-111111111111',
+    csv,
+    new Set(),
+    'INR',
+  );
+
+  assert.equal(parsed.totalRows, 6);
+  assert.equal(parsed.validRows.length, 1);
+  assert.equal(parsed.validRows[0]?.description, 'Coffee, "Roast"\nHouse');
+  assert.equal(parsed.validRows[0]?.direction, 'DEBIT');
+  assert.equal(parsed.rejectedRows.length, 5);
+  assert.deepEqual(
+    parsed.rejectedRows.map((r) => r.errorCode),
+    [
+      'INVALID_DATE',
+      'CURRENCY_MISMATCH',
+      'INVALID_CURRENCY',
+      'INVALID_AMOUNT',
+      'INVALID_COLUMN_COUNT',
+    ],
+  );
+});

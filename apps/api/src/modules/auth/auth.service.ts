@@ -104,84 +104,100 @@ export class AuthService {
 
     const tokenHash = sha256Hex(refreshToken);
 
-    return this.databaseService.db.transaction(async (tx) => {
-      const [session] = await tx
-        .select()
-        .from(refreshSessions)
-        .where(eq(refreshSessions.id, payload.sid as string))
-        .for('update')
-        .limit(1);
+    // Return rejection outcomes from the transaction so PostgreSQL COMMITS any session
+    // revocations before we throw UnauthorizedException to the caller.
+    type RefreshOutcome =
+      { ok: true; response: AuthSessionResponse } | { ok: false; message: string };
 
-      if (!session || session.userId !== payload.sub) {
-        throw new UnauthorizedException('Invalid refresh session');
-      }
+    const outcome = await this.databaseService.db.transaction(
+      async (tx): Promise<RefreshOutcome> => {
+        const [session] = await tx
+          .select()
+          .from(refreshSessions)
+          .where(eq(refreshSessions.id, payload.sid as string))
+          .for('update')
+          .limit(1);
 
-      if (session.revokedAt !== null || !timingSafeHexEqual(tokenHash, session.tokenHash)) {
-        // Reuse or mismatch detected: revoke all active sessions for this user.
-        await tx
-          .update(refreshSessions)
-          .set({ revokedAt: new Date() })
-          .where(
-            and(eq(refreshSessions.userId, session.userId), isNull(refreshSessions.revokedAt)),
-          );
-        throw new UnauthorizedException('Refresh token has been revoked');
-      }
+        if (!session || session.userId !== payload.sub) {
+          return { ok: false, message: 'Invalid refresh session' };
+        }
 
-      if (session.expiresAt.getTime() <= Date.now()) {
+        if (session.revokedAt !== null || !timingSafeHexEqual(tokenHash, session.tokenHash)) {
+          // Reuse or mismatch detected: revoke all active sessions for this user and commit.
+          await tx
+            .update(refreshSessions)
+            .set({ revokedAt: new Date() })
+            .where(
+              and(eq(refreshSessions.userId, session.userId), isNull(refreshSessions.revokedAt)),
+            );
+          return { ok: false, message: 'Refresh token has been revoked' };
+        }
+
+        if (session.expiresAt.getTime() <= Date.now()) {
+          await tx
+            .update(refreshSessions)
+            .set({ revokedAt: new Date() })
+            .where(eq(refreshSessions.id, session.id));
+          return { ok: false, message: 'Refresh token has expired' };
+        }
+
+        const [user] = await tx.select().from(users).where(eq(users.id, session.userId)).limit(1);
+
+        if (!user) {
+          return { ok: false, message: 'Account not found' };
+        }
+
         await tx
           .update(refreshSessions)
           .set({ revokedAt: new Date() })
           .where(eq(refreshSessions.id, session.id));
-        throw new UnauthorizedException('Refresh token has expired');
-      }
 
-      const [user] = await tx.select().from(users).where(eq(users.id, session.userId)).limit(1);
+        const newSessionId = randomUUID();
+        const newRefreshToken = signJwt(
+          {
+            sub: user.id,
+            email: user.email,
+            type: 'refresh',
+            sid: newSessionId,
+            jti: randomUUID(),
+          },
+          this.refreshSecret,
+          this.refreshTtlSeconds,
+        );
 
-      if (!user) {
-        throw new UnauthorizedException('Account not found');
-      }
+        await tx.insert(refreshSessions).values({
+          id: newSessionId,
+          userId: user.id,
+          tokenHash: sha256Hex(newRefreshToken),
+          userAgent: userAgent ?? null,
+          expiresAt: new Date(Date.now() + this.refreshTtlSeconds * 1000),
+        });
 
-      await tx
-        .update(refreshSessions)
-        .set({ revokedAt: new Date() })
-        .where(eq(refreshSessions.id, session.id));
+        const accessToken = signJwt(
+          { sub: user.id, email: user.email, type: 'access' },
+          this.accessSecret,
+          this.accessTtlSeconds,
+        );
 
-      const newSessionId = randomUUID();
-      const newRefreshToken = signJwt(
-        {
-          sub: user.id,
-          email: user.email,
-          type: 'refresh',
-          sid: newSessionId,
-          jti: randomUUID(),
-        },
-        this.refreshSecret,
-        this.refreshTtlSeconds,
-      );
+        return {
+          ok: true,
+          response: {
+            user: this.toProfile(user),
+            tokens: {
+              accessToken,
+              refreshToken: newRefreshToken,
+              expiresInSeconds: this.accessTtlSeconds,
+            },
+          },
+        };
+      },
+    );
 
-      await tx.insert(refreshSessions).values({
-        id: newSessionId,
-        userId: user.id,
-        tokenHash: sha256Hex(newRefreshToken),
-        userAgent: userAgent ?? null,
-        expiresAt: new Date(Date.now() + this.refreshTtlSeconds * 1000),
-      });
+    if (!outcome.ok) {
+      throw new UnauthorizedException(outcome.message);
+    }
 
-      const accessToken = signJwt(
-        { sub: user.id, email: user.email, type: 'access' },
-        this.accessSecret,
-        this.accessTtlSeconds,
-      );
-
-      return {
-        user: this.toProfile(user),
-        tokens: {
-          accessToken,
-          refreshToken: newRefreshToken,
-          expiresInSeconds: this.accessTtlSeconds,
-        },
-      };
-    });
+    return outcome.response;
   }
 
   async logout(userId: string, refreshToken?: string): Promise<{ revoked: boolean }> {

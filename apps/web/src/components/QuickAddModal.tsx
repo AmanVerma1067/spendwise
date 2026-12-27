@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   type AccountDto,
@@ -40,6 +40,11 @@ export function QuickAddModal({ open, onClose }: QuickAddModalProps): React.Reac
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const pendingSubmissionRef = useRef<{
+    signature: string;
+    key: string;
+    occurredAt: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -85,13 +90,34 @@ export function QuickAddModal({ open, onClose }: QuickAddModalProps): React.Reac
     const selectedAccount = accounts.find((a) => a.id === accountId);
     const currency = ((selectedAccount?.currency ?? 'INR') as CurrencyCode) || 'INR';
 
+    const signature = JSON.stringify({
+      accountId,
+      counterpartyAccountId: requiresCounterparty ? counterpartyAccountId || undefined : undefined,
+      transactionType,
+      amount,
+      currency,
+      categoryId: !requiresCounterparty && categoryId ? categoryId : undefined,
+      merchantRaw: merchantRaw || undefined,
+      notes: notes || undefined,
+    });
+    if (!pendingSubmissionRef.current || pendingSubmissionRef.current.signature !== signature) {
+      pendingSubmissionRef.current = {
+        signature,
+        key:
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        occurredAt: new Date().toISOString(),
+      };
+    }
+
     const parsed = CreateTransactionSchema.safeParse({
       accountId,
       counterpartyAccountId: requiresCounterparty ? counterpartyAccountId || undefined : undefined,
       transactionType,
       amount,
       currency,
-      occurredAt: new Date().toISOString(),
+      occurredAt: pendingSubmissionRef.current.occurredAt,
       categoryId: !requiresCounterparty && categoryId ? categoryId : undefined,
       merchantRaw: merchantRaw || undefined,
       notes: notes || undefined,
@@ -104,17 +130,13 @@ export function QuickAddModal({ open, onClose }: QuickAddModalProps): React.Reac
 
     setSubmitting(true);
     try {
-      const idempotencyKey =
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
       await apiFetch<TransactionDto>('/transactions', {
         method: 'POST',
-        idempotencyKey,
+        idempotencyKey: pendingSubmissionRef.current.key,
         body: JSON.stringify(parsed.data),
       });
 
+      pendingSubmissionRef.current = null;
       window.dispatchEvent(new Event('spendwise-ledger-changed'));
       setAmount('');
       setMerchantRaw('');

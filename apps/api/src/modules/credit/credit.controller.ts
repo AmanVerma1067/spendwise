@@ -81,9 +81,12 @@ export class CreditController {
 
   @Post('internal/recurring/run')
   @ApiOperation({ summary: 'Cron-triggered idempotent runner for due recurring rules' })
-  async runRecurringCron(
-    @Headers('x-cron-secret') secret?: string,
-  ): Promise<{ processed: number }> {
+  async runRecurringCron(@Headers('x-cron-secret') secret?: string): Promise<{
+    processed: number;
+    skipped: number;
+    failed: number;
+    failures: Array<{ ruleId: string; reason: string }>;
+  }> {
     const expected = this.configService.get<string>('CRON_SECRET');
     if (!expected || !secret) {
       throw new UnauthorizedException('Invalid cron secret');

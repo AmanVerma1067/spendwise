@@ -3,6 +3,7 @@ import test from 'node:test';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { TransactionType } from '@spendwise/shared';
 import { formatMinorToMoney, parseMoneyToMinor } from '../src/common/utils/money.util';
+import { canonicalJsonStringify } from '../src/common/utils/uuid.util';
 import type { DatabaseService } from '../src/database/database.service';
 import { sha256Hex } from '../src/modules/auth/crypto.util';
 import { LedgerService } from '../src/modules/ledger/ledger.service';
@@ -82,15 +83,19 @@ test('LedgerService.createTransaction replays identical Idempotency-Key and reje
   };
 
   const expectedHash = sha256Hex(
-    JSON.stringify({
+    canonicalJsonStringify({
       method: 'POST',
       path: '/api/v1/transactions',
-      body: dto,
+      body: { ...dto, categoryId: undefined, counterpartyAccountId: undefined },
     }),
   );
 
   let insertCalled = false;
+  let advisoryLockCalled = false;
   const txMock = {
+    execute: async () => {
+      advisoryLockCalled = true;
+    },
     select: () => ({
       from: () => ({
         where: () => ({
@@ -99,8 +104,11 @@ test('LedgerService.createTransaction replays identical Idempotency-Key and reje
               id: 'idem-1',
               userId: 'user-1',
               idempotencyKey: 'key-123',
+              requestMethod: 'POST',
+              requestPath: '/api/v1/transactions',
               requestHash: expectedHash,
               responseBody: cachedResponse,
+              expiresAt: new Date(Date.now() + 60_000),
             },
           ],
         }),
@@ -122,11 +130,44 @@ test('LedgerService.createTransaction replays identical Idempotency-Key and reje
 
   const replayed = await service.createTransaction('user-1', dto, 'key-123');
   assert.equal(replayed.id, 'tx-cached-1');
+  assert.equal(advisoryLockCalled, true);
   assert.equal(insertCalled, false);
 
   await assert.rejects(
     () => service.createTransaction('user-1', { ...dto, amount: '999.00' }, 'key-123'),
     ConflictException,
+  );
+});
+
+test('LedgerService.computeBalanceDeltas normalizes UUID case and rejects self-transfer alias', () => {
+  const lowerA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const lowerB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const upperA = lowerA.toUpperCase();
+  const upperB = lowerB.toUpperCase();
+  const deltas = LedgerService.computeBalanceDeltas({
+    accountId: upperA,
+    counterpartyAccountId: upperB,
+    transactionType: TransactionType.TRANSFER,
+    amount: '150.00',
+    currency: 'INR',
+    occurredAt: '2026-12-03T09:00:00.000Z',
+  });
+
+  assert.equal(deltas.get(lowerA), -15000n);
+  assert.equal(deltas.get(lowerB), 15000n);
+  assert.equal(deltas.has(upperA), false);
+
+  assert.throws(
+    () =>
+      LedgerService.computeBalanceDeltas({
+        accountId: lowerA,
+        counterpartyAccountId: upperA,
+        transactionType: TransactionType.TRANSFER,
+        amount: '10.00',
+        currency: 'INR',
+        occurredAt: '2026-12-03T09:00:00.000Z',
+      }),
+    BadRequestException,
   );
 });
 

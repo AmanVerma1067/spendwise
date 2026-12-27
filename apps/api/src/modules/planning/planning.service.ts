@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
   AccountType,
-  AccountWallTag,
   type CreateInsurancePolicyDto,
   type CreateSalaryRecordDto,
   type EpfAccountDto,
@@ -13,6 +12,7 @@ import {
   type UpsertEpfAccountDto,
 } from '@spendwise/shared';
 import { and, desc, eq } from 'drizzle-orm';
+import { isCreditCardAccount } from '../../common/utils/account-policy.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import { DatabaseService } from '../../database/database.service';
 import {
@@ -189,11 +189,7 @@ export class PlanningService {
     const nomineeItems: HygieneOverviewDto['nomineeItems'] = [];
 
     for (const acc of accountRows) {
-      const isCard =
-        acc.accountType === AccountType.CREDIT_CARD_UNSECURED ||
-        acc.accountType === AccountType.CREDIT_CARD_FD_BACKED ||
-        acc.wallTag === AccountWallTag.CREDIT_LIABILITY;
-      if (isCard || acc.accountType === AccountType.CASH_WALLET) continue;
+      if (isCreditCardAccount(acc) || acc.accountType === AccountType.CASH_WALLET) continue;
 
       nomineeItems.push({
         id: acc.id,

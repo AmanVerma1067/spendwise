@@ -78,5 +78,14 @@ All endpoints exposed by `apps/api` follow uniform REST conventions and are docu
 - `401 Unauthorized`: Missing or expired JWT
 - `403 Forbidden`: Authenticated user lacks permission
 - `404 Not Found`: Resource does not exist or belongs to another `user_id`
-- `409 Conflict`: Idempotency key reused with a different request payload, or duplicate batch SHA-256
+- `409 Conflict`: Idempotency key reused with a different request payload, stale `previewDigest`, or duplicate batch SHA-256
 - `422 Unprocessable Entity`: Business invariant conflict (e.g., linking collateral FD to itself)
+
+---
+
+## 6. CSV Import v1 Review & Reconciliation Rules
+
+- `POST /api/v1/documents/csv/preview` validates the uploaded statement against the owned target account and returns a `previewDigest` bound to `(userId, accountId, csvContent)`. Every valid row carries `direction` (`DEBIT` | `CREDIT`) and `needsReview: true`.
+- `POST /api/v1/documents/csv/commit` requires `previewDigest` and explicit `rowDecisions` for every non-duplicate row (duplicate row numbers, unknown rows, contradictory direction/type pairs, and non-linked rows carrying a `counterpartyAccountId` return `400 Bad Request`).
+- For linked movements (`TRANSFER`, `CREDIT_CARD_PAYMENT`), statement direction resolves the canonical `(payerAccountId, receiverAccountId)` pair and existing committed movements are matched 1-to-1 so importing both statements never double-posts.
+- Pre-upgrade unexpired `Idempotency-Key` records hashed with legacy `JSON.stringify` continue to replay cleanly on `POST /api/v1/transactions` until their 24-hour TTL expires.
