@@ -148,6 +148,12 @@ export default function TransactionsPage(): React.ReactElement {
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Ledger & Transactions</h1>
+        <Link
+          href="/merchants"
+          className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--accent)]"
+        >
+          Manage merchants →
+        </Link>
         <p className="text-sm text-[var(--text-muted)]">
           Internal transfers and credit-card settlements are clearly tagged and never inflate
           monthly spend.
