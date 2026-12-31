@@ -13,3 +13,17 @@ test('QUEUE_NAMES registers expected Phase 1-3 BullMQ queue identifiers without 
     'document-ocr',
   ]);
 });
+
+test('statement job calls only the scoped parser and propagates failures for retry', async (t) => {
+  const { processStatement } = await import('./index');
+  const job = { userId: 'user', id: 'batch', expiry: '12345', signature: 'fixture' };
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.ok(url.endsWith('/ingestion/jobs/user/batch'));
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(init.headers, { 'x-job-expiry': '12345', 'x-job-signature': 'fixture' });
+    assert.equal(init.body, undefined);
+    return new Response(null, { status: 503 });
+  });
+  await assert.rejects(processStatement(job), /503/);
+  assert.equal(fetchMock.mock.calls.length, 1);
+});

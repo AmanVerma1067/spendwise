@@ -15,6 +15,7 @@ export interface ApiErrorDetail {
 
 export interface ApiErrorResponse {
   error: {
+    batchId?: string;
     code: string;
     message: string;
     details?: ApiErrorDetail[];

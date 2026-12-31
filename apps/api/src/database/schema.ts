@@ -1,3 +1,4 @@
+import type { StatementFields } from '@spendwise/shared';
 import { desc, sql } from 'drizzle-orm';
 import {
   AnyPgColumn,
@@ -406,4 +407,93 @@ export const documents = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index('documents_user_idx').on(table.userId)],
+);
+
+export const ingestionStatus = pgEnum('ingestion_status', [
+  'RAW_UPLOADED',
+  'STAGING_PARSED',
+  'PARTIAL_WITH_QUARANTINE',
+  'CURATED_APPLIED',
+  'FAILED',
+]);
+export const resolution = pgEnum('quarantine_resolution', ['OPEN', 'FIXED', 'DISMISSED']);
+const statementMoney = (name: string) => numeric(name, { precision: 18, scale: 2 });
+const ingestionOwner = () =>
+  uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' });
+export const ingestionBatches = pgTable(
+  'ingestion_batches',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: ingestionOwner(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id),
+    fileSha256: text('file_sha256').notNull(),
+    parserVersion: text('parser_version').notNull(),
+    status: ingestionStatus('status').notNull().default('RAW_UPLOADED'),
+    currency: char('currency', { length: 3 }).notNull(),
+    openingBalance: statementMoney('opening_balance'),
+    closingBalance: statementMoney('closing_balance'),
+    failure: text('failure'),
+    totalRows: integer('total_rows').notNull().default(0),
+    stagedRows: integer('staged_rows').notNull().default(0),
+    quarantinedRows: integer('quarantined_rows').notNull().default(0),
+    curatedRows: integer('curated_rows').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('ingestion_file_uidx').on(t.userId, t.accountId, t.fileSha256)],
+);
+const sourceRow = () => ({
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: ingestionOwner(),
+  batchId: uuid('batch_id')
+    .notNull()
+    .references(() => ingestionBatches.id, { onDelete: 'cascade' }),
+  rowNumber: integer('row_number').notNull(),
+});
+export const staging = pgTable(
+  'ingestion_staging_rows',
+  {
+    ...sourceRow(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    description: text('description').notNull(),
+    referenceNo: text('reference_no').notNull(),
+    direction: text('direction', { enum: ['DEBIT', 'CREDIT'] }).notNull(),
+    amount: statementMoney('amount').notNull(),
+    currency: char('currency', { length: 3 }).notNull(),
+    runningBalance: statementMoney('running_balance'),
+    externalRefHash: text('external_ref_hash').notNull(),
+    legacyHash: text('legacy_hash'),
+    isDuplicate: boolean('is_duplicate').notNull().default(false),
+    transactionId: uuid('transaction_id').references(() => transactions.id),
+    transactionType: text('transaction_type', {
+      enum: ['INCOME', 'EXPENSE', 'TRANSFER', 'CREDIT_CARD_PAYMENT'],
+    }),
+  },
+  (t) => [
+    uniqueIndex('staging_row_uidx').on(t.userId, t.batchId, t.rowNumber),
+    index('staging_hash_idx').on(t.userId, t.externalRefHash),
+    index('staging_link_idx').on(t.userId, t.transactionId),
+    check('staged_positive', sql`${t.amount} > 0`),
+  ],
+);
+export const quarantine = pgTable(
+  'ingestion_quarantine_rows',
+  {
+    ...sourceRow(),
+    rawRow: jsonb('raw_row').$type<string[]>().notNull(),
+    fields: jsonb('fields').$type<StatementFields>().notNull(),
+    errorCode: text('error_code').notNull(),
+    errorMessage: text('error_message').notNull(),
+    resolution: resolution('resolution').notNull().default('OPEN'),
+    reason: text('reason'),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('quarantine_row_uidx').on(t.userId, t.batchId, t.rowNumber)],
 );

@@ -20,7 +20,7 @@ pnpm --filter @spendwise/shared build
 pnpm --filter @spendwise/api test
 ```
 
-Read the [CSV test](../../apps/api/test/documents.spec.ts) beside [`parseCsvRows`](../../apps/api/src/modules/documents/csv-import.service.ts). CSV v1 already previews and commits rows through `POST /api/v1/documents/csv/preview` and `POST /api/v1/documents/csv/commit`. The new endpoints below are planned work.
+Read the [CSV test](../../apps/api/test/documents.spec.ts) beside [`parseCsvRows`](../../apps/api/src/modules/documents/csv-import.service.ts). CSV v1 already previews and commits rows through `POST /api/v1/documents/csv/preview` and `POST /api/v1/documents/csv/commit`. Phase 3.1 adds durable batches. Follow the [implementation walkthrough and learning checkpoint](phase-3-1-learning.md) to test them locally.
 
 ```text
 7 data rows in the private file (raw)
@@ -34,8 +34,8 @@ Read the [CSV test](../../apps/api/test/documents.spec.ts) beside [`parseCsvRows
 
 ### 1. Store a batch before parsing
 
-- [ ] Define request schemas and response types for batches, staged rows, quarantine, resolution and reconciliation in [shared contracts](../../packages/shared/src). Reuse `IngestionBatchStatus`. Update [API conventions](../api/api-conventions.md) and Swagger with the contracts. Run `pnpm --filter @spendwise/shared test`.
-- [ ] Add the tables below to the [Drizzle schema](../../apps/api/src/database/schema.ts) following the [schema design](../database/schema-design.md). Scope every row and query to the authenticated user. Generate a new migration with `pnpm db:generate`, review the SQL and run `pnpm db:migrate` against local Postgres. Leave merged migrations intact.
+- [x] Define request schemas and response types for batches, staged rows, quarantine, resolution and reconciliation in [shared contracts](../../packages/shared/src). Reuse `IngestionBatchStatus`. Update [API conventions](../api/api-conventions.md) and Swagger with the contracts. Run `pnpm --filter @spendwise/shared test`.
+- [x] Add the tables below to the [Drizzle schema](../../apps/api/src/database/schema.ts) following the [schema design](../database/schema-design.md). Scope every row and query to the authenticated user. Generate a new migration with `pnpm db:generate`, review the SQL and run `pnpm db:migrate` against local Postgres. Leave merged migrations intact.
 
 | Table                       | What to keep                                                                                                                                                                         |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -43,15 +43,15 @@ Read the [CSV test](../../apps/api/test/documents.spec.ts) beside [`parseCsvRows
 | `ingestion_staging_rows`    | Batch, row number, date, amount, currency, direction, transaction type, raw description, reference, row hash, duplicate flag and eventual transaction ID.                            |
 | `ingestion_quarantine_rows` | Batch, row number, original row JSON, error code and message, resolution (`OPEN`, `FIXED` or `DISMISSED`) and resolution time.                                                       |
 
-- [ ] Build `POST /api/v1/ingestion/batches`. Verify account and [vault document](../../apps/api/src/modules/documents/documents.service.ts) ownership, file type and size. Hash the actual bytes. Return `409` and the existing batch ID on a repeat upload to that account. Start a new batch as `RAW_UPLOADED`.
-- [ ] Parse small files directly first. For local queue practice, add a BullMQ consumer for `statement-ingestion` in [workers](../../services/workers/src/index.ts). Both paths should call the same parser and safely handle retries.
+- [x] Build `POST /api/v1/ingestion/batches`. Verify account and [vault document](../../apps/api/src/modules/documents/documents.service.ts) ownership, file type and size. Hash the actual bytes. Return `409` and the existing batch ID on a repeat upload to that account. Start a new batch as `RAW_UPLOADED`.
+- [x] Parse small files directly first. For local queue practice, add a BullMQ consumer for `statement-ingestion` in [workers](../../services/workers/src/index.ts). Both paths should call the same parser and safely handle retries.
 
 ### 2. Parse each row independently
 
-- [ ] Support CSV with quoted fields, BOM, comma or semicolon delimiters, then XLSX. Map bank headers such as `value_date` to `txn_date`, `withdrawal` to `debit_amount`, `deposit` to `credit_amount` and `narration` to `description`.
-- [ ] Require a valid date, matching currency and exactly one positive debit or credit. Quarantine invalid rows with a useful error. Keep valid rows in staging. Preserve the CSV v1 `externalRefHash` format to catch overlapping statements and duplicates within a file.
-- [ ] Set `STAGING_PARSED` for a clean batch, `PARTIAL_WITH_QUARANTINE` for mixed results and `FAILED` for an unusable header or no valid rows.
-- [ ] Add `PATCH /api/v1/ingestion/quarantine/:rowId`. On `FIX`, rerun all checks before staging once. On `DISMISS`, retain the reason and skip posting. Refresh counts and reconciliation after either action.
+- [x] Support CSV with quoted fields, BOM, comma or semicolon delimiters, then XLSX. Map bank headers such as `value_date` to `txn_date`, `withdrawal` to `debit_amount`, `deposit` to `credit_amount` and `narration` to `description`.
+- [x] Require a valid date, matching currency and exactly one positive debit or credit. Quarantine invalid rows with a useful error. Keep valid rows in staging. Preserve the CSV v1 `externalRefHash` format to catch overlapping statements and duplicates within a file.
+- [x] Set `STAGING_PARSED` for a clean batch, `PARTIAL_WITH_QUARANTINE` for mixed results and `FAILED` for an unusable header or no valid rows.
+- [x] Add `PATCH /api/v1/ingestion/quarantine/:rowId`. On `FIX`, rerun all checks before staging once. On `DISMISS`, retain the reason and skip posting. Refresh counts and reconciliation after either action.
 
 ### 3. Separate statement movement from spending
 
@@ -67,9 +67,9 @@ For `GET /api/v1/ingestion/batches/:id/reconcile`, use the six valid sample rows
 
 The statement opens at an inferred **17,450.00** and closes at **55,319.50**. Closing minus opening matches credits minus debits, so the discrepancy is **0.00**. A transfer moves money between accounts. The card purchase was already counted when it happened.
 
-- [ ] Compare the full statement movement with closing minus opening. Show missing balances as unverified. Report the amount still to post separately so an existing transaction can reconcile without being added again. Use `parseMoneyToMinor` and integer arithmetic in TypeScript or exact SQL decimals. Return money as decimal strings.
-- [ ] Build an import screen for upload, batch status, opening and closing balances, duplicate review and **Fix & Stage** or **Dismiss**. Require explicit review of discrepancies and unresolved counterparties. A bank debit alone cannot identify an expense.
-- [ ] Implement `POST /api/v1/ingestion/batches/:id/commit` with `Idempotency-Key`. In one transaction lock the batch and all owned accounts in stable ID order (`FOR UPDATE`). Recheck duplicates. Apply [ledger rules](../../apps/api/src/modules/ledger/ledger.service.ts) **only for rows actually inserted**. Link transaction IDs and update counts and balances together. Mark `CURATED_APPLIED` when complete or retain `PARTIAL_WITH_QUARANTINE` for open issues.
+- [x] Compare the full statement movement with closing minus opening. Show missing balances as unverified. Report the amount still to post separately so an existing transaction can reconcile without being added again. Use `parseMoneyToMinor` and integer arithmetic in TypeScript or exact SQL decimals. Return money as decimal strings.
+- [x] Build an import screen for upload, batch status, opening and closing balances, duplicate review and **Fix & Stage** or **Dismiss**. Require explicit review of discrepancies and unresolved counterparties. A bank debit alone cannot identify an expense.
+- [x] Implement `POST /api/v1/ingestion/batches/:id/commit` with `Idempotency-Key`. In one transaction lock the batch and all owned accounts in stable ID order (`FOR UPDATE`). Recheck duplicates. Apply [ledger rules](../../apps/api/src/modules/ledger/ledger.service.ts) **only for rows actually inserted**. Link transaction IDs and update counts and balances together. Mark `CURATED_APPLIED` when complete or retain `PARTIAL_WITH_QUARANTINE` for open issues.
 
 **Test 3.1** — Expect six staged rows and one quarantined row. Try both repair and dismissal. Replay the upload, retry the commit concurrently and import an overlapping file. Check that balances move once and another user cannot read the batch.
 

@@ -15,6 +15,7 @@ export class ApiClientError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    public readonly batchId?: string,
   ) {
     super(message);
     this.name = 'ApiClientError';
@@ -125,11 +126,13 @@ export async function apiFetch<T>(
 
   if (!response.ok) {
     let code = 'HTTP_ERROR';
+    let batchId: string | undefined;
     let message = `Request failed with status ${response.status}`;
     try {
       const errBody = (await response.json()) as ApiErrorResponse;
       if (errBody.error) {
         code = errBody.error.code;
+        batchId = errBody.error.batchId;
         message =
           errBody.error.details && errBody.error.details.length > 0
             ? errBody.error.details.map((d) => d.issue).join('; ')
@@ -138,7 +141,7 @@ export async function apiFetch<T>(
     } catch {
       // ignore non-JSON error body
     }
-    throw new ApiClientError(response.status, code, message);
+    throw new ApiClientError(response.status, code, message, batchId);
   }
 
   if (response.status === 204) {

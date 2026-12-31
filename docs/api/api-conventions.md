@@ -89,3 +89,21 @@ All endpoints exposed by `apps/api` follow uniform REST conventions and are docu
 - `POST /api/v1/documents/csv/commit` requires `previewDigest` and explicit `rowDecisions` for every non-duplicate row (duplicate row numbers, unknown rows, contradictory direction/type pairs, and non-linked rows carrying a `counterpartyAccountId` return `400 Bad Request`).
 - For linked movements (`TRANSFER`, `CREDIT_CARD_PAYMENT`), statement direction resolves the canonical `(payerAccountId, receiverAccountId)` pair and existing committed movements are matched 1-to-1 so importing both statements never double-posts.
 - Pre-upgrade unexpired `Idempotency-Key` records hashed with legacy `JSON.stringify` continue to replay cleanly on `POST /api/v1/transactions` until their 24-hour TTL expires.
+
+## 7. Statement batches (Phase 3.1)
+
+All public routes below use the authenticated owner and the standard envelope. See
+[shared ingestion contracts](../../packages/shared/src/ingestion.ts) for field definitions.
+Money is a decimal string with two places. Send a UUID Idempotency-Key on create and commit.
+
+| Method and path under /api/v1/ingestion | Behavior                                                                                                                                                                                        |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST /batches                           | Supply owned statement document and account IDs with optional signed opening and closing balances. Returns a batch. Repeated bytes on that account with a new key return 409 and error.batchId. |
+| GET /batches                            | Latest owned batches for resuming review.                                                                                                                                                       |
+| POST /batches/:id/parse                 | Resume an interrupted RAW_UPLOADED batch. Already processed batches are safe to retry.                                                                                                          |
+| GET /batches/:id/reconcile              | Read staged rows, candidate links, quarantine, totals and a snapshot digest.                                                                                                                    |
+| PATCH /quarantine/:rowId                | FIX with all seven canonical fields as strings, or DISMISS with reason. An invalid fix stays open with updated errors.                                                                          |
+| POST /batches/:id/review                | Supply snapshot and one classification per unmatched row. Returns projected posting totals after explicit matches.                                                                              |
+| POST /batches/:id/commit                | Same decisions and snapshot plus confirm=true and acknowledgeDiscrepancy. Acknowledge missing or conflicting balances. Returns inserted and matched counts and remaining delta.                 |
+
+A stale snapshot or changed matching evidence returns 409. Reload before deciding again.
