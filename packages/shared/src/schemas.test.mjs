@@ -270,3 +270,21 @@ test('merchant actions reject self-merge, forged trust and ambiguous reassignmen
   );
   assert.ok(ReviewAliasSchema.safeParse({ newName: 'Coffee' }).success);
 });
+
+test('Assistant requires explicit confirmation and rejects invalid OCR values', async () => {
+  const { ConfirmCategorySchema, ExtractionSchema } = await import('../dist/index.js');
+  const categoryId = '01234567-1234-4234-9234-012345678901';
+  assert.ok(ConfirmCategorySchema.safeParse({ categoryId, confirm: true }).success);
+  for (const confirm of [false, undefined, 'true'])
+    assert.ok(!ConfirmCategorySchema.safeParse({ categoryId, confirm }).success);
+  const draft = {
+    kind: 'receipt',
+    amount: '340.00',
+    confidence: 0.9,
+    description: 'Coffee',
+    warnings: [],
+    date: '2026-11-02',
+  };
+  assert.ok(ExtractionSchema.safeParse(draft).success);
+  assert.ok(!ExtractionSchema.safeParse({ ...draft, confidence: 1.1 }).success);
+});
