@@ -178,6 +178,63 @@ export const categories = pgTable(
   ],
 );
 
+export const merchantStatus = pgEnum('merchant_review_status', [
+  'AUTO_MATCHED',
+  'NEEDS_REVIEW',
+  'CONFIRMED',
+  'MERGED',
+]);
+const merchantOwner = () =>
+  uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' });
+export const merchants = pgTable(
+  'merchant_master',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: merchantOwner(),
+    name: text('name').notNull(),
+    defaultCategoryId: uuid('default_category_id').references(() => categories.id, {
+      onDelete: 'set null',
+    }),
+    trustRank: integer('trust_rank').notNull().default(0),
+    status: merchantStatus('status').notNull().default('NEEDS_REVIEW'),
+    mergedIntoId: uuid('merged_into_id').references((): AnyPgColumn => merchants.id),
+  },
+  (t) => [index('merchant_owner_idx').on(t.userId, t.status)],
+);
+export const merchantAliases = pgTable(
+  'merchant_aliases',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: merchantOwner(),
+    merchantId: uuid('merchant_id').references(() => merchants.id),
+    raw: text('alias_raw').notNull(),
+    normalized: text('alias_normalized').notNull(),
+    status: merchantStatus('status').notNull(),
+  },
+  (t) => [
+    uniqueIndex('merchant_alias_uidx').on(t.userId, t.normalized),
+    index('merchant_alias_trgm_idx').using('gin', t.normalized.op('gin_trgm_ops')),
+  ],
+);
+export const merchantAudit = pgTable(
+  'merchant_audit_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: merchantOwner(),
+    action: text('action').notNull(),
+    targetId: uuid('target_id')
+      .notNull()
+      .references(() => merchants.id),
+    sourceId: uuid('source_id').references(() => merchants.id),
+    rule: text('rule').notNull(),
+    before: jsonb('before_state').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('merchant_audit_owner_idx').on(t.userId, t.createdAt)],
+);
+
 export const transactions = pgTable(
   'transactions',
   {
@@ -197,6 +254,8 @@ export const transactions = pgTable(
     currency: char('currency', { length: 3 }).notNull().default('INR'),
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
     merchantRaw: text('merchant_raw'),
+    merchantId: uuid('merchant_id').references(() => merchants.id),
+    merchantAliasId: uuid('merchant_alias_id').references(() => merchantAliases.id),
     notes: text('notes'),
     externalRefHash: text('external_ref_hash'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -461,6 +520,7 @@ export const staging = pgTable(
   'ingestion_staging_rows',
   {
     ...sourceRow(),
+    merchantId: uuid('merchant_id').references(() => merchants.id),
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
     description: text('description').notNull(),
     referenceNo: text('reference_no').notNull(),

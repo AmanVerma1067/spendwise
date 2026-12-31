@@ -2,6 +2,8 @@
 
 **Progress.** Implemented locally against the merged stabilization baseline `7d57884`. The learner's checkpoint is open. Phase 3.2 has not started. The Phase 0 readiness document is a historical review. Production rollout and real statements remain outside this verification.
 
+Read [all twelve deep dives and the answer key](phase-3-1-deep-dives.md) for the full self-study course.
+
 ## Reproduce the example
 
 Use synthetic accounts and the [CSV](../../data/samples/sample_bank_statement.csv) or the [equivalent workbook](../../data/samples/sample_bank_statement.xlsx). Use Node 24, pnpm 10, an empty development database and a private S3-compatible bucket with browser PUT access from the web origin. Set DATABASE_URL explicitly for the disposable development database. Install dependencies, build shared contracts and apply the new migration before starting the API and web development servers.

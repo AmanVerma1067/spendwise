@@ -1,3 +1,4 @@
+import { lockDirectory, MdmService } from '../mdm/mdm.service';
 import {
   BadRequestException,
   Injectable,
@@ -161,17 +162,25 @@ export class LedgerService {
       }
     }
 
+    let alias = null;
+    if (canonicalDto.transactionType === TransactionType.EXPENSE && canonicalDto.merchantRaw) {
+      await lockDirectory(tx, canonicalUserId);
+      alias = await MdmService.assign(tx, canonicalUserId, canonicalDto.merchantRaw);
+    }
     const [inserted] = await tx
       .insert(transactions)
       .values({
         userId: canonicalUserId,
         accountId: canonicalDto.accountId,
         counterpartyAccountId: canonicalDto.counterpartyAccountId ?? null,
-        categoryId: canonicalDto.categoryId ?? null,
+        categoryId:
+          canonicalDto.categoryId ?? (await MdmService.defaults(tx, canonicalUserId, alias)),
         transactionType: canonicalDto.transactionType,
         amount: canonicalDto.amount,
         currency: canonicalDto.currency,
         occurredAt: new Date(canonicalDto.occurredAt),
+        merchantId: alias?.merchantId,
+        merchantAliasId: alias?.id,
         merchantRaw: canonicalDto.merchantRaw ?? null,
         notes: canonicalDto.notes ?? null,
       })
@@ -329,6 +338,7 @@ export class LedgerService {
       amount: row.amount,
       currency: row.currency.trim(),
       occurredAt: row.occurredAt.toISOString(),
+      merchantId: row.merchantId,
       merchantRaw: row.merchantRaw,
       notes: row.notes,
       createdAt: row.createdAt.toISOString(),

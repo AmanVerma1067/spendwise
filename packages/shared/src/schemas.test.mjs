@@ -253,3 +253,20 @@ test('Statement requests require explicit decisions, canonical fields and mutual
     }).success,
   );
 });
+
+test('merchant actions reject self-merge, forged trust and ambiguous reassignment', async () => {
+  const { MergeMerchantSchema, ReviewAliasSchema, UpdateMerchantSchema } =
+    await import('../dist/index.js');
+  const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  assert.equal(
+    MergeMerchantSchema.safeParse({ sourceId: id, targetId: id.toUpperCase() }).success,
+    false,
+  );
+  assert.equal(ReviewAliasSchema.safeParse({ merchantId: id, newName: 'Coffee' }).success, false);
+  assert.equal(
+    UpdateMerchantSchema.safeParse({ name: 'Coffee', defaultCategoryId: null, trustRank: 99 })
+      .success,
+    false,
+  );
+  assert.ok(ReviewAliasSchema.safeParse({ newName: 'Coffee' }).success);
+});

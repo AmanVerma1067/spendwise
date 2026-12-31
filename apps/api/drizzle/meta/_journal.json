@@ -57,6 +57,13 @@
       "when": 1798355289297,
       "tag": "0007_statement_ingestion",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798701104735,
+      "tag": "0008_merchant_directory",
+      "breakpoints": true
     }
   ]
 }
