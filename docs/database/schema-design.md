@@ -1,4 +1,4 @@
-# PostgreSQL Schema Design & ERD (Phase 1–2 + Phase 3 Readiness)
+# PostgreSQL Schema Design & ERD (Phases 1–3)
 
 All monetary amounts use `NUMERIC(18, 2)` (never `FLOAT`/`DOUBLE PRECISION`) and timestamps use `TIMESTAMPTZ` in UTC.
 
@@ -103,9 +103,11 @@ Migration [0007](../../apps/api/drizzle/0007_statement_ingestion.sql) adds three
 - **`merchant_audit_logs`** records review and merge decisions. Database triggers block updates, direct deletes and truncation, while allowing owner deletion to cascade. The API returns the latest 50 events.
 - **Concurrency** uses a transaction-scoped advisory lock per user for merchant writes. Merges lock both owned master rows in ascending ID order and move references in the audit transaction. See the [worked example](../roadmap/phase-3-2-learning.md).
 
-### Planned document storage
+### Document retrieval (migration 0009)
 
-- **`document_chunks`:** `id (uuid PK)`, `user_id (FK)`, `document_id (FK)`, `chunk_index (int)`, `content_text (text)`, `embedding (vector(768))` (sized for `gemini-embedding-001` at 768 Matryoshka dims to conserve free-tier DB storage) with `HNSW` index and strict `user_id` pre-filtering.
+[0009_document_chunks.sql](../../apps/api/drizzle/0009_document_chunks.sql) installs the PostgreSQL `vector` extension. Each row has a UUID primary key, user and document UUIDs, a nonnegative chunk index, 1–600 masked characters and a required `vector(768)`. A composite foreign key to `documents(user_id,id)` prevents ownership mismatches and cascades deletion. The unique position is `(user_id,document_id,chunk_index)`. Re-indexing serializes on the owned document and replaces all positions atomically after successful embedding.
+
+The migration adds a cosine HNSW index and forces row-level security using transaction-local `spendwise.user_id`. Provision a dedicated search login with SELECT, INSERT and DELETE only on this table. The API keeps its own credentials. The application sets tenant context from the verified access token and applies an explicit owner predicate. A compromised SQL client with this login can set a different context, so keep credentials isolated. Tenant filtering is materialized before exact cosine ranking. This favors completeness for small tenants and deliberately leaves global approximate index scans out of the current query. Benchmark before changing that plan. Re-index all affected documents if the embedding model changes.
 
 ---
 

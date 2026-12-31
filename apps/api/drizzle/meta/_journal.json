@@ -64,6 +64,13 @@
       "when": 1798701104735,
       "tag": "0008_merchant_directory",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798702784319,
+      "tag": "0009_document_chunks",
+      "breakpoints": true
     }
   ]
 }

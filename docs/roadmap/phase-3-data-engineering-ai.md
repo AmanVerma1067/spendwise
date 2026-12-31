@@ -107,18 +107,18 @@ Start with the [FastAPI health endpoint](../../services/ai/app/main.py). Ask “
 
 ### 1. Connect one read-only tool
 
-- [ ] Validate the access JWT (HS256 signature, expiry and `type=access`). Derive the user from `sub`. Forward the bearer token only to approved NestJS GET routes under `/api/v1`. Start with `/analytics/monthly-summary`. Add `/accounts/summary`, `/analytics/safe-to-spend`, `/strategy/overview`, `/credit/health` and paginated `/transactions` as needed.
-- [ ] Add `POST /chat` to FastAPI. Expose no ledger write tools or write-capable financial database credentials. Start with mocked model responses. If Gemini is unavailable or returns `429`, keep the deterministic summary available.
-- [ ] Configure model names through [environment settings](../../.env.example) and check availability and quotas before use. Use the primary model for Q&A and OCR, the lite model for suggestions and 768-dimensional embeddings for search. Keep [requirements.txt](../../services/ai/requirements.txt) and [pyproject.toml](../../services/ai/pyproject.toml) in sync as you add `google-genai`, `pypdf`, upload support and a Postgres vector client.
-- [ ] Mask names, account numbers, PAN, Aadhaar, email and phone numbers **before** sending any external request, including embeddings. Use synthetic documents for free-tier OCR. Keep unredacted personal files local.
+- [x] Validate the access JWT (HS256 signature, expiry and `type=access`). Derive the user from `sub`. Forward the bearer token only to approved NestJS GET routes under `/api/v1`. Start with `/analytics/monthly-summary`. Add `/accounts/summary`, `/analytics/safe-to-spend`, `/strategy/overview`, `/credit/health` and paginated `/transactions` as needed.
+- [x] Add `POST /chat` to FastAPI. Expose no ledger write tools or write-capable financial database credentials. Start with mocked model responses. If Gemini is unavailable or returns `429`, keep the deterministic summary available.
+- [x] Configure model names through [environment settings](../../.env.example) and check availability and quotas before use. Use the primary model for Q&A and OCR, the lite model for suggestions and 768-dimensional embeddings for search. Keep [requirements.txt](../../services/ai/requirements.txt) and [pyproject.toml](../../services/ai/pyproject.toml) in sync as you add `google-genai`, `pypdf`, upload support and a Postgres vector client.
+- [x] Mask names, account numbers, PAN, Aadhaar, email and phone numbers **before** sending any external request, including embeddings. Use synthetic documents for free-tier OCR. Keep unredacted personal files local.
 
 ### 2. Add document search
 
 Retrieval-augmented generation (RAG) finds relevant excerpts from the signed-in user's documents and supplies them as sources for the answer.
 
-- [ ] Add `document_chunks` with user ID, document ID, chunk index, masked text, `vector(768)` and an HNSW cosine index. Generate and test the migration. Restrict indexing writes to the search table.
-- [ ] For `POST /rag/index-document`, request `GET /api/v1/documents/:id/presigned-download` with the user's token. Extract text locally, mask it, split into 600-character chunks with 100 characters of overlap, then embed in batches. Treat retrieved text as untrusted content.
-- [ ] Embed the masked question with the same model and dimensions. Filter by verified user before ranking. Return up to five excerpts and cite their documents.
+- [x] Add `document_chunks` with user ID, document ID, chunk index, masked text, `vector(768)` and an HNSW cosine index. Generate and test the migration. Restrict indexing writes to the search table.
+- [x] For `POST /rag/index-document`, request `GET /api/v1/documents/:id/presigned-download` with the user's token. Extract text locally, mask it, split into 600-character chunks with 100 characters of overlap, then embed in batches. Treat retrieved text as untrusted content.
+- [x] Embed the masked question with the same model and dimensions. Filter by verified user before ranking. Return up to five excerpts and cite their documents.
 
 ```sql
 SELECT content_text, document_id, 1 - (embedding <=> $1::vector) AS similarity
@@ -130,12 +130,14 @@ LIMIT 5;
 
 ### 3. Add suggestions one at a time
 
-| Planned FastAPI route       | What it returns                                                                                                                                                               |
+| FastAPI route               | What it returns                                                                                                                                                               |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /analytics/anomalies` | Pandas flags unusual category or merchant spending using six prior monthly expense totals. Flag a value above mean + 2 standard deviations and at least 25% above the median. |
 | `POST /categorize/suggest`  | For local merchant misses only, batch 25–50 masked descriptions. Validate JSON drafts with transaction ID, proposed category, confidence and reason.                          |
 | `POST /ocr/extract-draft`   | Extract a receipt or payslip into a validated draft with editable fields, confidence and warnings.                                                                            |
 
-- [ ] Build the mobile assistant drawer with cited answers, anomaly cards and editable drafts. Only an explicit confirmation in the web app can send changes to NestJS. Verify all new screens at `375×812`.
+- [x] Build the mobile assistant drawer with cited answers, anomaly cards and editable drafts. Only an explicit confirmation in the web app can send changes to NestJS. Verify all new screens at `375×812`.
 
 **Test 3.3** — Run `ruff check .` and `pytest` inside `services/ai` with the development dependencies installed. Reject expired tokens, verify masking on outbound calls, test identical embeddings for two users and flag a synthetic 2.5× spike against a stable baseline. Declining a draft or losing Gemini access must leave the ledger untouched.
+
+**Local closeout.** [Learning guide](phase-3-3-learning.md) · [Phase 4 handoff and verification](phase-3-closeout.md). Provider access and free quota remain unverified. Model calls default to disabled. Tests use synthetic data and mocks. No live migration or deployment has been performed.

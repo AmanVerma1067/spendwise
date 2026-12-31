@@ -1,31 +1,16 @@
-# SpendWise AI & Data Service (`services/ai`)
+# SpendWise read-only assistant
 
-Python 3.11+ FastAPI service dedicated to Phase 3 read-only financial intelligence, multimodal receipt/payslip OCR, and Pandas-based statement/analytics processing.
+From this directory, use Python 3.11+ and an isolated environment.
 
-## Model Strategy (Google AI Studio Free Tier — \$0/mo)
-
-- **Primary Q&A, Tool Calling & Multimodal OCR:** `gemini-3.8-flash` (with `thinking_level: "low"` for low-latency responses).
-- **Batched Categorization & Alias Suggestions:** `gemini-3.5-flash-lite` (called in batches of 25–50 unknown rows only _after_ local PostgreSQL `pg_trgm` merchant matching).
-- **Document RAG Embeddings:** `gemini-embedding-001` at `768` dimensions (matching `document_chunks.embedding` in `pgvector`).
-
-## Guardrails & Privacy
-
-- **Zero Financial Arithmetic Ownership:** Balances, cashflow totals, XIRR, and taxes are always fetched from deterministic NestJS/PostgreSQL endpoints.
-- **Read-Only Tooling:** Categorization suggestions and OCR extractions always return draft proposals requiring explicit user confirmation in the UI.
-- **Free-Tier PII Masking:** Because Google AI Studio's free tier may use inputs to improve Google products, `services/ai` masks account numbers, PAN, Aadhaar, and full names before sending text/media to Gemini.
-
-## Local Setup
-
-```bash
-cd services/ai
+```sh
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-Run tests:
-
-```bash
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+ruff check .
 pytest
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
+
+Inject **only** the AI environment listed in the [Phase 4 handoff](../../docs/roadmap/phase-3-closeout.md). Never load the full monorepo environment into this process. The service needs the API access verification secret, no refresh secret and no ledger credentials. Local Tesseract with English data is needed for images. The PostgreSQL isolation test requires disposable fixture URLs. Both optional tests report skips when their prerequisites are absent.
+
+Open /docs for request schemas. Monthly summaries and category anomalies work without an API key. External calls require explicit synthetic data confirmation and operator configuration. Model names are configurable placeholders until verified against the project quota. Only masked vocabulary is sent. Files and monetary candidates stay local. See the [learning guide](../../docs/roadmap/phase-3-3-learning.md) for control flow, trade-offs and exercises.

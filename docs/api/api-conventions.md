@@ -127,3 +127,16 @@ Invalid input returns 400. Unknown and foreign IDs return 404. Merged records ca
 Resolution reuses existing normalized aliases, including pending decisions. New aliases auto-link only for a unique best score of at least 0.85. Scores from 0.55 up to 0.85 exclusive and high ties require review. Below 0.55 a provisional merchant is created. Only confirmed aliases can supply an owned default category for a new expense missing an explicit category.
 
 Merge preview returns `previewDigest` over the proposed outcome and source aliases. The web client echoes this optional field on merge. A changed digest returns 409 and requires a fresh preview. Omitting it applies the current locked plan. The digest covers reference counts, not each linked transaction ID.
+
+## 9. Assistant and draft confirmation
+
+FastAPI uses bearer access JWTs, plain JSON and its own OpenAPI schema. See [shared response validators](../../packages/shared/src/assistant.ts). NestJS retains the standard envelope.
+
+- POST /chat takes question, optional month (YYYY-MM), optional documents boolean and optional synthetic boolean. Without synthetic=true only deterministic API summaries are available. Returns an API answer or masked excerpt, period, source, degraded flag and up to five document citations.
+- POST /rag/index-document accepts documentId and synthetic=true for an owned text PDF.
+- POST /analytics/anomalies takes optional month. POST /categorize/suggest takes synthetic=true for uncategorized merchant misses. POST /ocr/extract-draft takes multipart file and synthetic=true.
+- GET /api/v1/transactions includes merchantReviewStatus for the linked alias. PATCH /api/v1/transactions/:id/category accepts an owned expense categoryId and confirm=true. Only an uncategorized expense can change. A concurrent edit returns 409. Explicitly confirmed OCR entries use the existing idempotent transaction POST. FastAPI cannot call either mutation.
+
+The reporting month is UTC and defaults to the current month. Financial values are copied from the approved NestJS GET responses. A document citation contains documentId, zero-based chunkIndex and excerpt. A disabled or unavailable provider returns a summary with degraded=true for chat and 503 for requests requiring inference. A disabled search store also returns 503 for indexing. Invalid requests use 422, oversized OCR uploads use 413 and expired access tokens use 401. No user ID is accepted in request JSON.
+
+Suggestions inspect up to 50 pages of 100 expenses and return at most 50 local misses per request, including a shorter final batch. The model receives positional indexes and masked descriptors. FastAPI binds each validated proposal back to the original transaction ID and description locally. The browser maps an edited selection to an owned category ID. OCR accepts text PDFs or PNG/JPEG images up to 5 MiB. Its draft is never posted by FastAPI.

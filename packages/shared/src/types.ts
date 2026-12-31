@@ -101,6 +101,7 @@ export interface CategoryDto {
 }
 
 export interface TransactionDto {
+  merchantReviewStatus?: string | null;
   merchantId?: string | null;
   id: string;
   userId: string;

@@ -1,5 +1,6 @@
 'use client';
 
+import { Assistant } from '@/components/Assistant';
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -148,6 +149,7 @@ export default function HomePage(): React.ReactElement {
         </div>
       )}
 
+      {signedIn && <Assistant />}
       {/* Daily Safe-to-Spend Hero */}
       <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 md:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
