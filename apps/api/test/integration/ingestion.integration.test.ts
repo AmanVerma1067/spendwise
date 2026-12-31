@@ -179,6 +179,14 @@ test('Durable statement import with isolated users, repairs, concurrent replay a
     assert.equal(one?.inserted, 6);
     await assert.rejects(service.commit(userId, batch.id, body, randomUUID()), ConflictException);
     assert.equal(await count(), 6);
+    const mapped = await pool.query(
+      'select s.row_number from ingestion_staging_rows s join transactions t on s.user_id=t.user_id and s.transaction_id=t.id and s.merchant_id=t.merchant_id where s.user_id=$1 order by s.row_number',
+      [userId],
+    );
+    assert.deepEqual(
+      mapped.rows.map((row) => row.row_number),
+      [3, 5, 7],
+    );
     const balances = await pool.query(
       'select name,current_balance from accounts where user_id=$1',
       [userId],

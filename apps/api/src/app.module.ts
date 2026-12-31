@@ -11,6 +11,7 @@ import { DocumentsModule } from './modules/documents/documents.module';
 import { HealthModule } from './modules/health/health.module';
 import { IngestionModule } from './modules/ingestion/ingestion.module';
 import { LedgerModule } from './modules/ledger/ledger.module';
+import { MdmModule } from './modules/mdm/mdm.module';
 import { PlanningModule } from './modules/planning/planning.module';
 import { StrategyModule } from './modules/strategy/strategy.module';
 
@@ -25,6 +26,7 @@ import { StrategyModule } from './modules/strategy/strategy.module';
     AccountsModule,
     CategoriesModule,
     LedgerModule,
+    MdmModule,
     AnalyticsModule,
     StrategyModule,
     CreditModule,
