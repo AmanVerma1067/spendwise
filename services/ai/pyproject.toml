@@ -9,6 +9,13 @@ dependencies = [
   "pydantic>=2.10.0",
   "pandas>=2.2.0",
   "httpx>=0.28.0",
+  "PyJWT>=2.10.1",
+  "google-genai>=1.20",
+  "pypdf>=6.0",
+  "python-multipart>=0.0.20",
+  "psycopg[binary]>=3.2",
+  "pgvector>=0.3.6",
+  "Pillow>=11.2",
 ]
 
 [project.optional-dependencies]
