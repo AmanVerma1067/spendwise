@@ -141,7 +141,7 @@ test('Merchant resolution, tenant scope and concurrent audited merge preserve th
     const ledgerState = async () =>
       (
         await pool.query(
-          'select t.id, t.amount,t.merchant_raw,t.category_id,t.transaction_type,c.current_balance from transactions t join accounts c on c.id=t.account_id and c.user_id=t.user_id where t.user_id=$1',
+          'select t.id, t.amount,t.merchant_raw,t.category_id,t.transaction_type,c.current_balance from transactions t join accounts c on c.id=t.account_id and c.user_id=t.user_id where t.user_id=$1 order by t.id',
           [user],
         )
       ).rows;
@@ -196,7 +196,7 @@ test('Merchant resolution, tenant scope and concurrent audited merge preserve th
     assert.equal(tie.defaultCategoryId, categoryId);
     await mdm.review(user, first.id, { merchantId: third.merchantId! });
     const linked = await pool.query(
-      'select t.merchant_id as payment, s.merchant_id as stage from transactions t join ingestion_staging_rows s on s.transaction_id=t.id and s.user_id=t.user_id where t.user_id=$1',
+      'select t.merchant_id as payment, s.merchant_id as stage from transactions t join ingestion_staging_rows s on s.transaction_id=t.id and s.user_id=t.user_id where t.user_id=$1 order by t.id',
       [user],
     );
     assert.deepEqual(linked.rows, [{ payment: third.merchantId, stage: third.merchantId }]);
@@ -207,6 +207,32 @@ test('Merchant resolution, tenant scope and concurrent audited merge preserve th
     );
     assert.deepEqual(await mdm.scan(user), { indexed: 1 });
     assert.deepEqual(await mdm.scan(user), { indexed: 0 });
+    const ledger = new LedgerService(db);
+    const page = await ledger.findAll(user, { limit: 5 });
+    const legacy = page.items.find((row) => row.merchantRaw === 'Legacy Shop')!;
+    assert.equal(legacy.merchantReviewStatus, 'NEEDS_REVIEW');
+    await assert.rejects(ledger.confirmCategory(other, legacy.id, categoryId), NotFoundException);
+    const [foreignCategory] = await db.db
+      .insert(categories)
+      .values({ userId: other, name: 'Other', kind: 'EXPENSE' })
+      .returning();
+    await assert.rejects(
+      ledger.confirmCategory(user, legacy.id, foreignCategory!.id),
+      NotFoundException,
+    );
+    const prior = await ledgerState();
+    const confirmations = await Promise.allSettled([
+      ledger.confirmCategory(user, legacy.id, categoryId),
+      ledger.confirmCategory(user, legacy.id, categoryId),
+    ]);
+    assert.equal(confirmations.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.ok(
+      confirmations.some((r) => r.status === 'rejected' && r.reason instanceof ConflictException),
+    );
+    assert.deepEqual(
+      await ledgerState(),
+      prior.map((row) => (row.id === legacy.id ? { ...row, category_id: categoryId } : row)),
+    );
   } finally {
     await pool.query('delete from ingestion_batches where user_id=$1', [user]);
     await cleanupSyntheticUsers(pool, [user, other]);

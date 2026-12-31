@@ -1,6 +1,7 @@
 import { lockDirectory, MdmService } from '../mdm/mdm.service';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
@@ -12,13 +13,25 @@ import {
   type TransactionFilterDto,
   TransactionType,
 } from '@spendwise/shared';
-import { and, asc, desc, eq, gte, inArray, lt, lte, or } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  isNull,
+  gte,
+  inArray,
+  lt,
+  lte,
+  or,
+} from 'drizzle-orm';
 import { isCreditCardAccount } from '../../common/utils/account-policy.util';
 import { claimIdempotency, storeIdempotencyResponse } from '../../common/utils/idempotency.util';
 import { formatMinorToMoney, parseMoneyToMinor } from '../../common/utils/money.util';
 import { normalizeUuid } from '../../common/utils/uuid.util';
 import { DatabaseService } from '../../database/database.service';
-import { accounts, categories, transactions } from '../../database/schema';
+import { accounts, categories, merchantAliases, transactions } from '../../database/schema';
 import { sha256Hex } from '../auth/crypto.util';
 
 interface LedgerCursor {
@@ -195,6 +208,41 @@ export class LedgerService {
     return dtoResult;
   }
 
+  async confirmCategory(userId: string, id: string, categoryId: string): Promise<TransactionDto> {
+    return this.databaseService.db.transaction(async (tx) => {
+      const owns = and(
+        eq(transactions.id, id),
+        eq(transactions.userId, userId),
+        eq(transactions.transactionType, TransactionType.EXPENSE),
+      );
+      const [expense] = await tx
+        .select({ id: transactions.id })
+        .from(transactions)
+        .where(owns)
+        .for('update');
+      if (!expense) throw new NotFoundException('Expense not found');
+      const [category] = await tx
+        .select({ id: categories.id })
+        .from(categories)
+        .where(
+          and(
+            eq(categories.userId, userId),
+            eq(categories.id, categoryId),
+            eq(categories.kind, 'EXPENSE'),
+          ),
+        )
+        .for('share');
+      if (!category) throw new NotFoundException('Expense category not found');
+      const [updated] = await tx
+        .update(transactions)
+        .set({ categoryId, updatedAt: new Date() })
+        .where(and(owns, isNull(transactions.categoryId)))
+        .returning();
+      if (!updated) throw new ConflictException('Expense already categorized');
+      return this.toDto(updated);
+    });
+  }
+
   async findAll(userId: string, filter: TransactionFilterDto): Promise<CursorPage<TransactionDto>> {
     const canonicalUserId = normalizeUuid(userId);
     const conditions = [eq(transactions.userId, canonicalUserId)];
@@ -242,8 +290,15 @@ export class LedgerService {
     }
 
     const rows = await this.databaseService.db
-      .select()
+      .select({ ...getTableColumns(transactions), merchantReviewStatus: merchantAliases.status })
       .from(transactions)
+      .leftJoin(
+        merchantAliases,
+        and(
+          eq(merchantAliases.userId, canonicalUserId),
+          eq(merchantAliases.id, transactions.merchantAliasId),
+        ),
+      )
       .where(and(...conditions))
       .orderBy(desc(transactions.occurredAt), desc(transactions.id))
       .limit(filter.limit + 1);
@@ -253,7 +308,10 @@ export class LedgerService {
     const lastRow = pageRows[pageRows.length - 1];
 
     return {
-      items: pageRows.map((row) => this.toDto(row)),
+      items: pageRows.map((row) => ({
+        ...this.toDto(row),
+        merchantReviewStatus: row.merchantReviewStatus,
+      })),
       hasMore,
       nextCursor:
         hasMore && lastRow

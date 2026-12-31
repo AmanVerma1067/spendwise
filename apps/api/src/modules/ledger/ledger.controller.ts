@@ -1,6 +1,19 @@
-import { Body, Controller, Get, Headers, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  type ConfirmCategoryDto,
+  ConfirmCategorySchema,
   type CreateTransactionDto,
   CreateTransactionSchema,
   type CursorPage,
@@ -33,6 +46,16 @@ export class LedgerController {
     @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<TransactionDto> {
     return this.ledgerService.createTransaction(user.id, dto, idempotencyKey);
+  }
+
+  @Patch(':id/category')
+  @ApiOperation({ summary: 'Confirm an expense category without changing any balance' })
+  confirmCategory(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(ConfirmCategorySchema)) dto: ConfirmCategoryDto,
+  ): Promise<TransactionDto> {
+    return this.ledgerService.confirmCategory(user.id, id, dto.categoryId);
   }
 
   @Get()
