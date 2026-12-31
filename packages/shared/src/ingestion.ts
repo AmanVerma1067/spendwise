@@ -88,6 +88,7 @@ export const BatchSummarySchema = z.object({
   closingBalance: money.nullable(),
 });
 export const StagedRowSchema = z.object({
+  merchantId: id.nullable().optional(),
   id,
   rowNumber: count,
   occurredAt: z.string(),
