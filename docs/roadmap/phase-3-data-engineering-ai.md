@@ -84,9 +84,9 @@ POS BLUE TOKAI BLR 8821           →  blue tokai
 
 The normalized strings still differ. Match the first exactly if known. Score the second and ask for review when uncertain.
 
-- [ ] Add `merchant_master`, `merchant_aliases` and immutable `merchant_audit_logs`. Reuse `MerchantReviewStatus`. Add nullable merchant references to staged rows and transactions. Enforce unique `(user_id, alias_normalized)` and add a `pg_trgm` GIN index using `gin_trgm_ops`. Generate and test the migration.
-- [ ] Implement `normalizeMerchantDescriptor` to fold case, strip payment prefixes and terminal IDs, remove known noise tokens and collapse whitespace. Preserve the raw text for review.
-- [ ] In `MdmService.resolveOrSuggest`, look for an exact confirmed alias first. Otherwise rank up to three active candidates for the same user with PostgreSQL `similarity()`.
+- [x] Add `merchant_master`, `merchant_aliases` and immutable `merchant_audit_logs`. Reuse `MerchantReviewStatus`. Add nullable merchant references to staged rows and transactions. Enforce unique `(user_id, alias_normalized)` and add a `pg_trgm` GIN index using `gin_trgm_ops`. Generate and test the migration.
+- [x] Implement `normalizeMerchantDescriptor` to fold case, strip payment prefixes and terminal IDs, remove known noise tokens and collapse whitespace. Preserve the raw text for review.
+- [x] In `MdmService.resolveOrSuggest`, look for an exact confirmed alias first. Otherwise rank up to three active candidates for the same user with PostgreSQL `similarity()`.
 
 | Best score               | Action                                                                       |
 | ------------------------ | ---------------------------------------------------------------------------- |
@@ -94,10 +94,12 @@ The normalized strings still differ. Match the first exactly if known. Score the
 | `0.55 ≤ score < 0.85`    | Mark `NEEDS_REVIEW` and offer Confirm or Reassign.                           |
 | `< 0.55` or no candidate | Propose a new merchant with a lower trust rank than a user-confirmed record. |
 
-- [ ] Build a merchant screen with aliases, default categories, review queue, merge preview and audit history.
-- [ ] For `POST /api/v1/mdm/merchants/merge`, verify two distinct owned records and lock both in ID order. Keep the higher-trust name (target wins ties) unless explicitly overridden. Keep the target category or fall back to the source. Move aliases, transactions and staged rows, mark the source `MERGED` and record the before-state, target and rule in the same transaction.
+- [x] Build a merchant screen with aliases, default categories, review queue, merge preview and audit history.
+- [x] For `POST /api/v1/mdm/merchants/merge`, verify two distinct owned records and lock both in ID order. Keep the higher-trust name (target wins ties) unless explicitly overridden. Keep the target category or fall back to the source. Move aliases, transactions and staged rows, mark the source `MERGED` and record the before-state, target and rule in the same transaction.
 
 **Test 3.2** — Check both normalized strings and the score boundaries. Merge B into A. Confirm the category, history and references survive, the balance stays unchanged and cross-user merges fail.
+
+[Phase 3.2 walkthrough, verification and learning checkpoint](phase-3-2-learning.md)
 
 ## Milestone 3.3 — Build a read-only assistant
 

@@ -95,9 +95,16 @@ Migration [0007](../../apps/api/drizzle/0007_statement_ingestion.sql) adds three
 - **`ingestion_quarantine_rows`** keeps original parsed fields as JSON, editable canonical fields, error code and message, resolution, reason and time. FIXED retains evidence even when the repaired row also appears in staging. Each row table enforces unique `(user_id, batch_id, row_number)`.
 - **Lock order** for posting is request advisory lock, owned batch, then owned accounts in ascending ID order. Rebuild the reconciliation snapshot under lock. Insertions, movement links, balance changes, completion status and the replay response commit together. See the [worked example](../roadmap/phase-3-1-learning.md).
 
-The remaining tables are planned for subsequent milestones.
+### Merchant directory (migration 0008)
 
-- **`merchant_master` & `merchant_aliases` & `merchant_audit_logs`:** Golden records, normalized aliases, `pg_trgm` GIN index on `alias_normalized`, survivorship rules, and merge audit trails.
+- **`merchant_master`** stores a user's canonical name, trust rank, optional expense category and review status. A merged record retains its ID and points to the surviving target.
+- **`merchant_aliases`** preserves raw text and enforces unique `(user_id, alias_normalized)`. The B-tree supports exact lookup. A GIN index with `gin_trgm_ops` supports similarity filtering. Provision `pg_trgm` or permit migration 0008 to install it.
+- **`transactions`** has nullable merchant and alias IDs. **`ingestion_staging_rows`** has a nullable merchant ID. An uncertain alias can have no master yet. Confirming an alias updates linked observations without changing historical categories or amounts.
+- **`merchant_audit_logs`** records review and merge decisions. Database triggers block updates, direct deletes and truncation, while allowing owner deletion to cascade. The API returns the latest 50 events.
+- **Concurrency** uses a transaction-scoped advisory lock per user for merchant writes. Merges lock both owned master rows in ascending ID order and move references in the audit transaction. See the [worked example](../roadmap/phase-3-2-learning.md).
+
+### Planned document storage
+
 - **`document_chunks`:** `id (uuid PK)`, `user_id (FK)`, `document_id (FK)`, `chunk_index (int)`, `content_text (text)`, `embedding (vector(768))` (sized for `gemini-embedding-001` at 768 Matryoshka dims to conserve free-tier DB storage) with `HNSW` index and strict `user_id` pre-filtering.
 
 ---

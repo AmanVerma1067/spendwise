@@ -107,3 +107,23 @@ Money is a decimal string with two places. Send a UUID Idempotency-Key on create
 | POST /batches/:id/commit                | Same decisions and snapshot plus confirm=true and acknowledgeDiscrepancy. Acknowledge missing or conflicting balances. Returns inserted and matched counts and remaining delta.                 |
 
 A stale snapshot or changed matching evidence returns 409. Reload before deciding again.
+
+## 8. Merchant directory
+
+Use the authenticated owner for every route under `/api/v1/mdm/merchants`. See [shared contracts](../../packages/shared/src/mdm.ts). Merchant IDs on transactions and staged observations are nullable. Requests cannot supply ownership, trust or similarity scores.
+
+| Route               | Behavior                                                                                           |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| GET /               | Active merchants, aliases, review candidates and latest 50 audit events                            |
+| POST /resolve       | Normalize a descriptor and save the matching decision or proposal                                  |
+| POST /scan          | Index existing unassigned expenses and propagate links to their staged observations                |
+| PATCH /aliases/:id  | Confirm or reassign with merchantId, or explicitly create with newName                             |
+| PATCH /:id          | Confirm name and set or clear defaultCategoryId using an owned expense category                    |
+| POST /merge/preview | Read proposed outcome and source reference counts for sourceId, targetId and optional overrideName |
+| POST /merge         | Recheck both merchants under lock and apply the same rules atomically                              |
+
+Invalid input returns 400. Unknown and foreign IDs return 404. Merged records cannot be reused (409). Metadata actions leave balances, original descriptors and historical transaction categories intact.
+
+Resolution reuses existing normalized aliases, including pending decisions. New aliases auto-link only for a unique best score of at least 0.85. Scores from 0.55 up to 0.85 exclusive and high ties require review. Below 0.55 a provisional merchant is created. Only confirmed aliases can supply an owned default category for a new expense missing an explicit category.
+
+Merge preview returns `previewDigest` over the proposed outcome and source aliases. The web client echoes this optional field on merge. A changed digest returns 409 and requires a fresh preview. Omitting it applies the current locked plan. The digest covers reference counts, not each linked transaction ID.
