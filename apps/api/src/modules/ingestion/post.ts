@@ -1,3 +1,4 @@
+import { lockDirectory, MdmService } from '../mdm/mdm.service';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import {
   IngestionBatchStatus as Status,
@@ -41,6 +42,7 @@ export async function post(
   if (locked.some((a) => a.isArchived || a.currency.trim() !== currency))
     throw new BadRequestException('Inactive or incompatible account');
   const byId = new Map(locked.map((a) => [a.id, a]));
+  await lockDirectory(tx, userId);
   const view = project(await reconcile(tx, batch), input);
   if (view.verification !== 'BALANCED' && !input.acknowledgeDiscrepancy)
     throw new BadRequestException('Acknowledge missing or conflicting balances');
@@ -76,6 +78,11 @@ export async function post(
         currency: currency as (typeof SUPPORTED_CURRENCY_CODES)[number],
         occurredAt: row.occurredAt,
       };
+      const alias =
+        row.transactionType === 'EXPENSE'
+          ? await MdmService.assign(tx, userId, row.description)
+          : null;
+      const categoryId = await MdmService.defaults(tx, userId, alias);
       const insert = async (externalRefHash: string) => {
         const [insertedRow] = await tx
           .insert(transactions)
@@ -83,6 +90,9 @@ export async function post(
             ...movement,
             userId,
             occurredAt: new Date(row.occurredAt),
+            categoryId,
+            merchantId: alias?.merchantId,
+            merchantAliasId: alias?.id,
             merchantRaw: row.description,
             notes: row.referenceNo ? 'CSV Ref: ' + row.referenceNo : 'Statement import',
             externalRefHash,
@@ -110,6 +120,7 @@ export async function post(
     await tx
       .update(staging)
       .set({
+        merchantId: sql`(select merchant_id from transactions where user_id=${userId} and id=${row.transactionId})`,
         transactionId: row.transactionId,
         transactionType: row.transactionType,
         isDuplicate: row.isDuplicate,
