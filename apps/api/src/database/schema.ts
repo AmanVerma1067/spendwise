@@ -7,6 +7,8 @@ import {
   char,
   check,
   date,
+  foreignKey,
+  vector,
   index,
   integer,
   jsonb,
@@ -465,7 +467,10 @@ export const documents = pgTable(
     sha256: text('sha256'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('documents_user_idx').on(table.userId)],
+  (table) => [
+    index('documents_user_idx').on(table.userId),
+    uniqueIndex('documents_owner_identity').on(table.userId, table.id),
+  ],
 );
 
 export const ingestionStatus = pgEnum('ingestion_status', [
@@ -556,4 +561,26 @@ export const quarantine = pgTable(
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),
   },
   (t) => [uniqueIndex('quarantine_row_uidx').on(t.userId, t.batchId, t.rowNumber)],
+);
+
+export const documentChunks = pgTable(
+  'document_chunks',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id').notNull(),
+    documentId: uuid('document_id').notNull(),
+    chunkIndex: integer('chunk_index').notNull(),
+    contentText: text('content_text').notNull(),
+    embedding: vector('embedding', { dimensions: 768 }).notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.userId, t.documentId],
+      foreignColumns: [documents.userId, documents.id],
+      name: 'chunk_owner_document',
+    }).onDelete('cascade'),
+    uniqueIndex('chunk_position').on(t.userId, t.documentId, t.chunkIndex),
+    index('chunk_cosine').using('hnsw', t.embedding.op('vector_cosine_ops')),
+    check('chunk_bounds', sql`${t.chunkIndex} >= 0 and length(${t.contentText}) between 1 and 600`),
+  ],
 );
