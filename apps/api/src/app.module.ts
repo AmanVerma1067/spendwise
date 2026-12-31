@@ -9,6 +9,7 @@ import { CategoriesModule } from './modules/categories/categories.module';
 import { CreditModule } from './modules/credit/credit.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { HealthModule } from './modules/health/health.module';
+import { IngestionModule } from './modules/ingestion/ingestion.module';
 import { LedgerModule } from './modules/ledger/ledger.module';
 import { PlanningModule } from './modules/planning/planning.module';
 import { StrategyModule } from './modules/strategy/strategy.module';
@@ -29,6 +30,7 @@ import { StrategyModule } from './modules/strategy/strategy.module';
     CreditModule,
     PlanningModule,
     DocumentsModule,
+    IngestionModule,
     HealthModule,
   ],
 })

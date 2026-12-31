@@ -215,3 +215,41 @@ test('CreatePresignedUploadSchema and CsvImportRequestSchema validate vault and 
     true,
   );
 });
+
+test('Statement requests require explicit decisions, canonical fields and mutually exclusive resolution', async () => {
+  const {
+    CreateIngestionBatchSchema,
+    ResolveQuarantineSchema,
+    IngestionDecisionSchema,
+    CommitIngestionSchema,
+  } = await import('../dist/index.js');
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.ok(
+    CreateIngestionBatchSchema.safeParse({ accountId: id, documentId: id, openingBalance: '-1.00' })
+      .success,
+  );
+  assert.ok(
+    !CreateIngestionBatchSchema.safeParse({ accountId: id, documentId: id, userId: id }).success,
+  );
+  assert.ok(!ResolveQuarantineSchema.safeParse({ action: 'DISMISS', reason: ' ' }).success);
+  assert.ok(
+    !ResolveQuarantineSchema.safeParse({ action: 'DISMISS', reason: 'Malformed', fields: {} })
+      .success,
+  );
+  assert.ok(!IngestionDecisionSchema.safeParse({ rowId: id, transactionType: 'TRANSFER' }).success);
+  assert.ok(
+    !IngestionDecisionSchema.safeParse({
+      rowId: id,
+      transactionType: 'EXPENSE',
+      counterpartyAccountId: id,
+    }).success,
+  );
+  assert.ok(
+    !CommitIngestionSchema.safeParse({
+      snapshot: 'a'.repeat(64),
+      decisions: [],
+      confirm: false,
+      acknowledgeDiscrepancy: false,
+    }).success,
+  );
+});

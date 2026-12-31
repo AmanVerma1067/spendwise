@@ -19,6 +19,7 @@ export class HttpExceptionEnvelopeFilter implements ExceptionFilter {
 
     let code = pgMapped?.code ?? 'INTERNAL_SERVER_ERROR';
     let message = pgMapped?.message ?? 'An unexpected error occurred';
+    let batchId: string | undefined;
     let details: ApiErrorDetail[] | undefined;
 
     if (exception instanceof HttpException) {
@@ -28,6 +29,7 @@ export class HttpExceptionEnvelopeFilter implements ExceptionFilter {
         code = HttpStatus[status] ?? 'HTTP_ERROR';
       } else if (typeof payload === 'object' && payload !== null) {
         const record = payload as Record<string, unknown>;
+        if (status === 409 && typeof record.batchId === 'string') batchId = record.batchId;
         code =
           typeof record['error'] === 'string'
             ? record['error'].toUpperCase().replace(/\s+/g, '_')
@@ -46,6 +48,7 @@ export class HttpExceptionEnvelopeFilter implements ExceptionFilter {
       error: {
         code,
         message,
+        ...(batchId ? { batchId } : {}),
         ...(details ? { details } : {}),
       },
       meta: {

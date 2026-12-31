@@ -84,7 +84,7 @@ function buildBaseRowFingerprint(params: {
  * Checks whether an existing committed linked transaction originated from `canonicalAccountId`'s
  * own statement (via exact SHA-256 hash preimage match) rather than the opposite account's statement.
  */
-function wasImportedFromSameStatementAccount(
+export function wasImportedFromSameStatementAccount(
   existing: {
     externalRefHash: string | null;
     accountId: string;
@@ -791,8 +791,22 @@ export class CsvImportService {
     existingHashes: Set<string>,
     expectedCurrency?: string,
   ): CsvImportPreviewDto {
+    return CsvImportService.parseRecords(
+      accountId,
+      parseRfc4180Csv(csvContent),
+      existingHashes,
+      expectedCurrency,
+    );
+  }
+
+  static parseRecords(
+    accountId: string,
+    records: ReturnType<typeof parseRfc4180Csv>,
+    existingHashes: Set<string>,
+    expectedCurrency?: string,
+    firstOccurrence = 0,
+  ): CsvImportPreviewDto {
     const canonicalAccountId = normalizeUuid(accountId);
-    const records = parseRfc4180Csv(csvContent);
 
     if (records.length < 2) {
       throw new BadRequestException('CSV must contain a header row and at least one data row');
@@ -919,7 +933,7 @@ export class CsvImportService {
       });
       let hashInput = baseFingerprint;
       if (referenceNo.length === 0) {
-        const occ = refFreeOccurrence.get(baseFingerprint) ?? 0;
+        const occ = refFreeOccurrence.get(baseFingerprint) ?? firstOccurrence;
         refFreeOccurrence.set(baseFingerprint, occ + 1);
         hashInput = `${baseFingerprint}#${occ}`;
       }
