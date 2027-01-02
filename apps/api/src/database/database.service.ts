@@ -19,13 +19,19 @@ export class DatabaseService implements OnModuleDestroy {
       max: 10,
       connectionTimeoutMillis: 2000,
     });
+    // An idle connection can fail when PostgreSQL restarts. pg removes it from the pool.
+    this.pool.on('error', () => {
+      console.warn('Idle database connection lost');
+    });
 
     this.db = drizzle(this.pool, { schema });
   }
 
   async ping(): Promise<'ok' | 'error'> {
     try {
-      await this.pool.query('SELECT 1');
+      // pg supports a per-query timeout beyond the fields declared by QueryConfig.
+      const probe = { text: 'SELECT 1', query_timeout: 2000 };
+      await this.pool.query(probe);
       return 'ok';
     } catch {
       return 'error';
