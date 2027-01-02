@@ -1,8 +1,10 @@
 # SpendWise deployment guide · $0 monthly target
 
+**For the two-platform ledger pilot, follow [Neon and Render setup](phase-4-pilot.md).** The rest of this guide covers the separate full-stack deployment with a private vault.
+
 Use this guide for a personal pilot with synthetic accounts. The first release consists of the Next.js web app, NestJS API and PostgreSQL. Statement parsing runs synchronously. Keep workers, AI, Gemini, paid domains, AWS and scheduled jobs off for this rehearsal.
 
-**Current decision — ready for a local rehearsal.** The API container changes still need to reach the deployment branch. Registration is open. The production guard requires storage even for ledger-only use. A hosted pilot depends on a compatible private bucket with enforceable billing limits or an implemented storage-disabled mode. See the [test evidence and release blockers](phase-4-verification.md).
+**Full-stack status.** The API image landed in PR #10. The separate API configuration still requires storage and registration controls before sharing. See the [test evidence and release blockers](phase-4-verification.md).
 
 ## 1. Decide where to stop
 
@@ -24,7 +26,7 @@ Public plan details checked on 2 January 2027. Recheck the linked pages and your
 | [Cloudflare R2 Standard](https://developers.cloudflare.com/r2/pricing/)                      | Includes 10 GB-month, 1 million Class A operations and 10 million Class B operations per month. [Setup requires subscription checkout](https://developers.cloudflare.com/r2/get-started/). Overage rates apply. A reliable $0 hard stop was not verified. Skip checkout under the strict budget unless you can establish that protection. |
 | [GitHub Actions](https://docs.github.com/en/billing/concepts/product-billing/github-actions) | Check account billing and usage for private repositories, artifact storage and packages. Use standard Linux runners. Keep paid usage blocked. Review minutes or credits after your first build.                                                                                                                                           |
 
-**If storage fails the budget check, stay local.** The API currently rejects missing production S3 settings. A future ledger-only mode needs an explicit setting, disabled vault and statement routes, hidden upload controls and tests proving those routes cannot issue signed URLs. Never put fake storage credentials in the hosted app. A local bucket on your laptop cannot serve as a hosted dependency.
+**If storage fails the budget check**, use the combined [ledger pilot](phase-4-pilot.md). The full API image requires real S3 settings. A local bucket on your laptop cannot serve as a hosted dependency.
 
 ## 2. Verify the exact release candidate
 
