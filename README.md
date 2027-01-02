@@ -29,6 +29,10 @@
 
 ---
 
+## Deployment and verification
+
+Follow the [step-by-step deployment guide](docs/roadmap/phase-4-deployment.md) for the $0 monthly target, an isolated API rehearsal, provider settings and rollback. Read the [verification record](docs/roadmap/phase-4-verification.md) before using the vault. The default MinIO images failed to pull in the last local run. A separate RustFS test procedure is included.
+
 ## Quick Start (Local Development)
 
 ### 1. Prerequisites
@@ -41,7 +45,7 @@
 ### 2. Configure Environment & Start Infrastructure
 
 ```bash
-cp .env.example .env
+[ -e .env ] || cp .env.example .env
 docker compose up -d
 ```
 
@@ -54,7 +58,7 @@ Verify healthy services:
 ### 3. Install Workspace Dependencies & Run Apps
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm --filter @spendwise/shared build
 pnpm dev
 ```
@@ -62,10 +66,10 @@ pnpm dev
 Endpoints once running:
 
 - **Mobile-first Web Shell:** `http://localhost:3000` (health: `/health`)
-- **NestJS API Health:** `http://localhost:4000/api/v1/health`
-- **Swagger OpenAPI Docs:** `http://localhost:4000/api/docs`
+- **API probes:** `http://localhost:4000/api/v1/health/live` and `http://localhost:4000/api/v1/health/ready`
+- **Swagger OpenAPI Docs (development):** `http://localhost:4000/api/docs`
 
-### 4. Run AI Service (Optional in Phase 1)
+### 4. Run the optional read-only AI service
 
 ```bash
 cd services/ai
