@@ -11,7 +11,7 @@ import {
 } from '@spendwise/shared';
 import { StatementImport } from '@/components/StatementImport';
 import { CsvImportPanel } from '@/components/CsvImportPanel';
-import { ApiClientError, apiFetch, getStoredUser } from '@/lib/api-client';
+import { ApiClientError, apiFetch, getStoredUser, isPilot } from '@/lib/api-client';
 
 function getTypeBadge(type: string): { label: string; className: string } {
   switch (type) {
@@ -267,7 +267,7 @@ export default function TransactionsPage(): React.ReactElement {
         )}
       </section>
 
-      {accounts.length > 0 && (
+      {!isPilot && accounts.length > 0 && (
         <>
           <StatementImport accounts={accounts} />
           <details>

@@ -5,8 +5,10 @@ import type {
   UserProfileDto,
 } from '@spendwise/shared';
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? 'http://localhost:4000/api/v1';
+export const isPilot = process.env.NEXT_PUBLIC_PILOT === 'true';
+const API_BASE_URL = isPilot
+  ? '/api/v1'
+  : (process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? 'http://localhost:4000/api/v1');
 
 const STORAGE_KEY = 'spendwise_session_v1';
 

@@ -13,7 +13,7 @@ import {
 } from '@spendwise/shared';
 import { DocumentVaultPanel } from '@/components/DocumentVaultPanel';
 import { HygieneTab, IndiaTaxTab, SalaryTab } from '@/components/PlanningExtras';
-import { ApiClientError, apiFetch, getStoredUser } from '@/lib/api-client';
+import { ApiClientError, apiFetch, getStoredUser, isPilot } from '@/lib/api-client';
 
 type PlanningTab = 'credit' | 'salary' | 'tax' | 'hygiene' | 'vault';
 
@@ -156,26 +156,28 @@ export default function PlanningPage(): React.ReactElement {
             { id: 'hygiene', label: 'Protection & Nominees' },
             { id: 'vault', label: 'Document Vault' },
           ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold border cursor-pointer ${
-              activeTab === tab.id
-                ? 'bg-teal-700 text-white border-teal-700'
-                : 'border-[var(--surface-border)] text-[var(--text-muted)]'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+        )
+          .filter((tab) => !isPilot || tab.id !== 'vault')
+          .map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold border cursor-pointer ${
+                activeTab === tab.id
+                  ? 'bg-teal-700 text-white border-teal-700'
+                  : 'border-[var(--surface-border)] text-[var(--text-muted)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
       </div>
 
       {activeTab === 'salary' && <SalaryTab />}
       {activeTab === 'tax' && <IndiaTaxTab />}
       {activeTab === 'hygiene' && <HygieneTab />}
-      {activeTab === 'vault' && <DocumentVaultPanel />}
+      {!isPilot && activeTab === 'vault' && <DocumentVaultPanel />}
 
       {activeTab === 'credit' && error && (
         <div
