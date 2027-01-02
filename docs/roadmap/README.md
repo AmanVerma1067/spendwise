@@ -9,6 +9,8 @@ Master tracker across all 4 delivery phases. Update checkboxes directly in PRs a
 | **Phase 3** | Statement imports, merchant matching & AI | Stage and reconcile statements, repair rejected rows, merge merchant aliases and build a read-only assistant with private document search                                                      | [phase-3-data-engineering-ai.md](phase-3-data-engineering-ai.md) |
 | **Phase 4** | DevOps, free hosting & AWS practice       | Start during Phase 3. Deploy the existing app on Vercel, Render, Neon and private R2 storage. Automate releases, recurring bills, alerts and recovery. Practice AWS separately with Terraform. | [phase-4-cloud-devops.md](phase-4-cloud-devops.md)               |
 
+Start Phase 4 with the [verification record](phase-4-verification.md) and [deployment guide](phase-4-deployment.md). The hosted target is a synthetic pilot subject to budget and storage checks.
+
 ## Cross-Phase Principles
 
 - **Zero Personal Hardcoding:** Every metric, currency, rent/survival baseline, and tax option is configured per user.

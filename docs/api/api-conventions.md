@@ -1,6 +1,6 @@
 # REST API Conventions (`/api/v1`)
 
-All endpoints exposed by `apps/api` follow uniform REST conventions and are documented live via Swagger/OpenAPI at `/api/docs`.
+All endpoints exposed by `apps/api` follow uniform REST conventions. Swagger/OpenAPI at `/api/docs` is available outside production.
 
 ---
 
@@ -8,6 +8,18 @@ All endpoints exposed by `apps/api` follow uniform REST conventions and are docu
 
 - All resource routes live under `/api/v1/...` (e.g., `/api/v1/health`, `/api/v1/accounts`, `/api/v1/transactions`).
 - Breaking changes increment the URL version (`/api/v2`).
+
+### Public health probes
+
+All three routes use the existing `HealthCheckStatus` inside the success envelope. A failed readiness check uses the error envelope.
+
+| GET path               | Behavior                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| `/api/v1/health`       | Legacy check. HTTP 200 with `status: ok` or `degraded` and `checks.database: ok` or `error`.              |
+| `/api/v1/health/live`  | HTTP 200 with `status: ok` and `checks.database: skipped`. No database call.                              |
+| `/api/v1/health/ready` | HTTP 200 after PostgreSQL answers `SELECT 1`. HTTP 503 with `error.code: SERVICE_UNAVAILABLE` on failure. |
+
+Readiness checks connectivity only. Verify migrations separately before serving traffic.
 
 ---
 
@@ -80,6 +92,8 @@ All endpoints exposed by `apps/api` follow uniform REST conventions and are docu
 - `404 Not Found`: Resource does not exist or belongs to another `user_id`
 - `409 Conflict`: Idempotency key reused with a different request payload, stale `previewDigest`, or duplicate batch SHA-256
 - `422 Unprocessable Entity`: Business invariant conflict (e.g., linking collateral FD to itself)
+- `429 Too Many Requests`: Authentication rate limit exceeded
+- `503 Service Unavailable`: Required dependency unavailable
 
 ---
 

@@ -19,6 +19,7 @@ import { StrategyModule } from './modules/strategy/strategy.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      ignoreEnvFile: process.env.NODE_ENV === 'production',
       envFilePath: ['../../.env', '.env'],
     }),
     DatabaseModule,

@@ -1,15 +1,15 @@
 # Phase 4 — DevOps, free hosting and AWS practice
 
-**Start now with Stage 2.** Get the existing ledger running in a container. The Phase 1–2 app can go live for 2–3 people while [Phase 3](phase-3-data-engineering-ai.md) is in progress. Keep AI, queue workers and AWS out of the first deployment.
+**Stage 2 is in progress.** Start with the [local verification record](phase-4-verification.md) and follow the [deployment guide for a $0 target](phase-4-deployment.md). The API outage drill passed. The next work covers web and AI images, reproducible storage, upload integrity and CI.
 
 | When                      | What to do                                                                     | How to tell it worked                                                                |
 | ------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| Today                     | Finish access and CI checks (0–1). Fix the API image (2).                      | The container starts as a non-root user and answers a health check.                  |
+| Today                     | Review access and CI (0–1). Finish local containers and storage (2).           | All three images run as non-root and the private vault passes integrity checks.      |
 | Once the container works  | Deploy manually (3), then automate releases and recurring bills (4).           | A test user can sign in from a phone. Running the same due bill twice posts it once. |
 | Before relying on the app | Test recovery (5), alerts (6) and security (7). Capture the setup in code (8). | Restore a test ledger and trace a failed request without exposing its contents.      |
 | Any time, in parallel     | Try the [AWS lab](#stage-9--optional-aws-lab) (9).                             | Explain the network path and validate Terraform locally without an AWS bill.         |
 
-## What waits for Phase 3?
+## Phase 3 features to verify before enabling
 
 | Milestone     | Prepare now                                                                                                      | Enable when ready                                                                                                                                     |
 | ------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -17,11 +17,11 @@
 | 3.2 Merchants | Enable `pg_trgm` in the test database.                                                                           | Migrate the merchant tables and verify a merge preserves balances and user isolation.                                                                 |
 | 3.3 Assistant | Build the FastAPI image and test `GET /health` locally.                                                          | Deploy separately after authentication, masking, read-only tools and tenant tests pass. Test a Gemini outage with the ledger still usable.            |
 
-Today [FastAPI](../../services/ai/app/main.py) only serves health and [workers](../../services/workers/src/index.ts) register queues. Neither needs a live host yet.
+The [Phase 3 closeout](phase-3-closeout.md) covers the read-only assistant, its isolated search credentials and the optional ingestion queue. Neither service needs a live host for the first rollout.
 
-## Track 1 — A free setup for 2–3 users
+## Track 1 — A synthetic pilot for 2–3 users
 
-Use one API service, a database that sleeps and a private vault. This fits occasional personal use with a **$0/month target**. Free plans can suspend service or charge for excess usage. Use synthetic data for the rollout.
+The diagram shows a proposed setup. [Render Free](https://render.com/docs/free) is intended for hobby and preview workloads. Verify billing controls before connecting any paid-capable service. Production startup currently requires a private vault.
 
 ```text
 Phone or desktop
@@ -35,12 +35,7 @@ GitHub Actions ──► test and publish an image to GHCR ──► deploy to R
                └─► encrypt database backups and store them privately
 ```
 
-**Check the budget before signing up.** Use free plans only. Stop if a card is required or paid overages can't be disabled within the budget. Review usage after the first week and monthly.
-
-- [Vercel Hobby](https://vercel.com/docs/plans/hobby) fits a personal, non-commercial web app. Build the UI here so Render only runs the API.
-- [Render Free](https://render.com/docs/free) sleeps after 15 idle minutes and can take about a minute to wake. Its 750 monthly hours are shared across services. One always-on service would use 744 hours in a 31-day month. Skip keep-alive pings. Never store files on the container disk.
-- [Neon Free](https://neon.com/pricing) can pause between requests. Check compute hours, storage and transfer. Repeated database probes can use the allowance even when nobody opens the app.
-- [R2 Standard](https://developers.cloudflare.com/r2/pricing/) works with the current S3 URL format. Check the free storage and operation allowances. If billing setup is a blocker, keep the vault local while testing [Supabase Storage](https://supabase.com/docs/guides/storage/s3/compatibility) on Free. Its endpoint includes a path that the [current signer](../../apps/api/src/modules/documents/s3-presign.util.ts) drops. Fix that and verify signed PUT and GET before switching.
+Review the [budget and eligibility checks](phase-4-deployment.md#1-decide-where-to-stop) before signup. R2 has metered overages. Keep the rehearsal local if a mandatory service requires a payment method or cannot enforce the budget.
 
 ## Stage 0 — Access and decisions
 
@@ -60,7 +55,9 @@ GitHub Actions ──► test and publish an image to GHCR ──► deploy to R
 
 ## Stage 2 — Run the containers locally
 
-Start with the [local setup](../../README.md#quick-start-local-development). Compose starts Postgres, Redis and local storage. Build the app images separately from the repository root.
+Build images from the repository root. The default Compose storage image pulls failed during verification. Use the [isolated storage rehearsal](phase-4-verification.md#reproduce-the-local-storage-check) for synthetic tests.
+
+See the [API image walkthrough and local verification record](phase-4-api-image.md) for the first slice. Use a separate test project for outages because the development Compose file assigns fixed container names.
 
 ```bash
 docker compose --env-file .env.example config -q
@@ -70,10 +67,10 @@ docker run --rm --entrypoint id spendwise-api:local
 
 The last command only checks the user. Expect a nonzero UID after hardening. Start the image with private local settings and a reachable database. Inside a container, `localhost` points to that container. On the Compose network use `postgres:5432`.
 
-- [ ] Add a root `.dockerignore` for secrets, `.git`, `node_modules`, `.next`, `dist`, `.venv`, `data/raw`, coverage and Terraform state/plans.
-- [ ] Fix the [API image](../../infrastructure/docker/api.Dockerfile) and start script to run `dist/src/main.js` from the API directory. Include production dependencies, built `@spendwise/shared` and `apps/api/drizzle`. Test a clean build and migration.
-- [ ] Make Drizzle read local configuration reliably. Validate production settings at startup, reject example secrets, bind to the host's assigned port, trust only known proxies, check rate limiting, add security headers and hide Swagger in production.
-- [ ] Split the [current database check](../../apps/api/src/modules/health/health.controller.ts) at `GET /api/v1/health` into `/api/v1/health/live` (process only) and `/api/v1/health/ready` (database, `503` if unavailable). Use live for container probes and ready after deployments.
+- [x] Add a root `.dockerignore` for secrets, `.git`, `node_modules`, `.next`, `dist`, `.venv`, `data/raw`, coverage and Terraform state/plans.
+- [x] Fix the [API image](../../infrastructure/docker/api.Dockerfile) to run `dist/src/main.js` from the API directory. Include production dependencies, built `@spendwise/shared` and `apps/api/drizzle`. Test a clean build and migration.
+- [x] Make Drizzle read local configuration reliably. Validate production settings at startup, reject example secrets, bind to the host's assigned port, trust only known proxies, check rate limiting, add security headers and hide Swagger in production.
+- [x] Split the [database check](../../apps/api/src/modules/health/health.controller.ts) at `GET /api/v1/health` into `/api/v1/health/live` (process only) and `/api/v1/health/ready` (database, `503` if unavailable). Use live for container probes and ready after deployments.
 - [ ] Run API, [web](../../infrastructure/docker/web.Dockerfile) and [AI](../../infrastructure/docker/ai.Dockerfile) images as non-root with health checks. Use Next.js standalone output and `server.js` for the web image. Test `/health` on web and AI. Build all three in CI and scan with Trivy for critical findings.
 - [ ] Test private bucket initialization from a fresh clone. If replacing MinIO with RustFS and AWS CLI setup, verify browser uploads and expired links before changing the shared Compose file.
 
@@ -81,21 +78,12 @@ The last command only checks the user. Expect a nonzero UID after hardening. Sta
 
 ## Stage 3 — Deploy by hand once
 
-Use test accounts. Record both public origins, such as `https://example.vercel.app` and `https://example.onrender.com`. Keep credentials in provider secret settings. [`.env.example`](../../.env.example) lists variable names and local defaults.
+Use the [manual deployment steps](phase-4-deployment.md#4-prepare-the-web-origin-and-database). Check the approved release SHA, budget, backend registration controls and storage readiness first.
 
-1. **Reserve the web origin.** Import the repository in Vercel with `apps/web` as the root. Include workspace files outside that directory and build `@spendwise/shared` before Next.js. Save the stable web origin for access rules.
-2. **Prepare Neon.** Create a PostgreSQL project (18 if available). Run the [extension SQL](../../infrastructure/docker/postgres/init.sql) for `vector`, `pgcrypto` and `pg_trgm`. Load the **direct** URL privately into `DATABASE_URL` in a terminal, verify the target, then run `pnpm db:migrate` from the repository root. Use a pooled URL for normal API traffic.
-3. **Set up the vault.** Create a private `spendwise-documents` bucket. Allow browser `PUT`, `GET` and `HEAD` with `Content-Type` from the exact web origin. Scope object read/write credentials to that bucket. For R2 set `S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `S3_REGION=auto`, `S3_BUCKET=spendwise-documents`, `S3_FORCE_PATH_STYLE=true`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` on the API.
-4. **Start the API.** Create a Render Free web service from the tested API Dockerfile with the repository root as build context, or publish the image to GitHub Container Registry (GHCR) and deploy by digest. Set `NODE_ENV=production`, `APP_PORT` to the listening port, `DATABASE_URL`, the vault settings and `CORS_ORIGINS` to the exact web origin. Generate a different value with `openssl rand -hex 32` for each of `JWT_SECRET`, `JWT_REFRESH_SECRET` and `CRON_SECRET`.
-5. **Connect the UI.** Set `NEXT_PUBLIC_API_URL=https://<render-host>/api/v1` and `NEXT_PUBLIC_APP_NAME=SpendWise` in Vercel, then rebuild. The [client](../../apps/web/src/lib/api-client.ts) otherwise calls localhost. If adding a same-origin rewrite later, forward `/api/:path*` to the API preserving `/api/` and use `NEXT_PUBLIC_API_URL=/api/v1`. Keep secrets out of `NEXT_PUBLIC_*`.
-
-**Check on mobile** at `375×812`. Register and sign in, create a checking account and a secured credit card, log a purchase, pay the card and confirm one expense. Upload a synthetic PDF, open the signed link, then retry after expiry. A second user must be unable to request a link for that document. Restrict registration to intended users before sharing the app.
-
-| Symptom                              | First check                                                                                                             |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| First visit hangs after lunch        | Check the Render logs and retry after wake-up.                                                                          |
-| Login calls localhost or returns 404 | Inspect the browser request URL. It should include `/api/v1` exactly once. Rebuild after changing Vercel variables.     |
-| Login works but upload fails         | Check the bucket's allowed origin, signed method, endpoint and expiry. API CORS alone cannot authorize a bucket upload. |
+- [ ] Record the stable web origin. Prepare the isolated database, verify extensions and journal, and separate direct migration access from pooled runtime access.
+- [ ] Verify private bucket CORS, pending and finalized uploads, content checks, overwrite prevention, expiry and tenant denial.
+- [ ] Deploy the API manually. Verify liveness, readiness, proxy behavior, disabled Swagger and authentication. Rebuild the web app against its public API URL.
+- [ ] Run the mobile ledger, import and vault checks with synthetic users. Record rollback revisions and provider usage.
 
 ## Stage 4 — Continuous delivery (CD) and daily bills
 
@@ -130,10 +118,13 @@ curl --fail --silent --show-error --retry 3 --output /dev/null \
 ## Stage 7 — Security and cleanup
 
 - [ ] Enable Dependabot, CodeQL and gitleaks. Recheck the Zod advisory and test shared schemas before changing major versions.
-- [ ] Remove unused Jest dependencies, replace the worker test placeholder and align the password hashing and worker docs with the implementation.
+- [ ] Remove unused Jest dependencies, extend the existing worker tests with real Redis retries and restart coverage and align the password hashing and worker docs with the implementation.
 - [ ] Review session storage. If moving from `localStorage` to HttpOnly cookies, include CSRF protection. Cache only public static assets for an offline shell.
 
 **Check** with two test users. A guessed document or account ID must never disclose the other user's data.
+
+- [ ] Migrate legacy scrypt credentials to versioned Argon2id on successful login. Test both formats and review session revocation.
+- [ ] Define multi-currency reporting behavior. Load-test import concurrency, PDF memory usage, vector searches and queue retries. Review provider privacy and quota controls before enabling the assistant.
 
 ## Stage 8 — Describe the free setup in code
 

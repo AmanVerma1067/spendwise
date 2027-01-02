@@ -10,7 +10,9 @@ SpendWise handles sensitive personal financial records across multiple users. Se
 - **Token Architecture:**
   - Short-lived **Access JWT** (`15m`, signed with `JWT_SECRET`, passed via `Authorization: Bearer <token>` or secure HttpOnly cookie).
   - Rotating **Refresh Token** (`7d`, signed with distinct `JWT_REFRESH_SECRET`, stored hashed in PostgreSQL `refresh_sessions` table so sessions can be revoked per device).
-- **Rate Limiting:** Strict per-IP and per-account rate limiting on `/api/v1/auth/login`, `/register`, and `/refresh` endpoints.
+- **Rate limiting:** Each API process allows 20 requests per IP and route per minute on `/api/v1/auth/login`, `/register` and `/refresh`. The in-memory limit resets on restart. Per-account and cross-replica limits remain open.
+- **Proxy trust:** Express uses the connecting address by default. Set `TRUST_PROXY_IPS` to comma-separated, verified proxy IPs only when the ingress controls forwarded headers. Verify the client address at the actual host before rollout.
+- **Production HTTP:** Require exact HTTPS CORS origins and an HTTPS storage origin. Disable Swagger and the Express identification header. Send `no-store`, `nosniff`, `DENY` and `no-referrer` response policies.
 
 ---
 
