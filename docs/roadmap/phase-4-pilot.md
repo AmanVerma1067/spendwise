@@ -7,7 +7,7 @@ Use a fresh project with synthetic records. One Render Free service serves the w
 ## 1. Neon
 
 1. Sign in to [Neon](https://console.neon.tech/). Create a new Free PostgreSQL 18 project dedicated to this pilot. Choose a region near your Render region.
-2. In the new project, open **Branches**, choose the default branch, then **Roles & Databases**. Create a database named exactly `spendwise_pilot` with the project's default owner. Leave it empty. [Neon database instructions](https://neon.com/docs/manage/databases)
+2. Choose the default branch in the sidebar's project and branch menu. Under **Postgres database**, select **Databases → Add database**. Name it exactly `spendwise_pilot`, select the project's default owner and click **Create**. Leave it empty. [Neon database instructions](https://neon.com/docs/manage/databases)
 3. Select **Connect**, choose `spendwise_pilot` and turn **Connection pooling off**. Copy the direct PostgreSQL connection string privately. Check that the path ends with `/spendwise_pilot` before the question mark. Keep the TLS parameters. Paste the URL only into Render's secret field below. [Neon connection types](https://neon.com/docs/connect/connection-pooling)
 
 ## 2. Render
