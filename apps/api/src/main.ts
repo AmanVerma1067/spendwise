@@ -1,8 +1,10 @@
+import { readdirSync } from 'node:fs';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { initializePilotDatabase } from './database/pilot';
 import type { NextFunction, Request, Response } from 'express';
 import {
   apiPort,
@@ -16,6 +18,8 @@ async function bootstrap(): Promise<void> {
   validateProductionConfig();
   const port = apiPort();
   const proxies = trustedProxies();
+  const pilot = process.env.SPENDWISE_PILOT === 'true';
+  if (pilot) await initializePilotDatabase();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   app.disable('x-powered-by');
@@ -34,13 +38,31 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix('api/v1');
   app.enableShutdownHooks();
 
-  const corsOrigins = process.env.CORS_ORIGINS?.split(',').map((origin) => origin.trim()) ?? [
-    'http://localhost:3000',
-  ];
-  app.enableCors({
-    origin: corsOrigins,
-    credentials: true,
-  });
+  if (pilot) {
+    // Next exports both login.html and a login/ directory containing navigation data.
+    const pages = new Set(readdirSync('public').filter((file) => file.endsWith('.html')));
+    app.use((request: Request, response: Response, next: NextFunction) => {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return next();
+      if (request.path === '/health') {
+        response.json({
+          status: 'ok',
+          service: 'spendwise-web',
+          version: '0.1.0',
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      const page = request.path.slice(1).replace(/\/$/, '') + '.html';
+      if (pages.has(page)) request.url = '/' + page;
+      next();
+    });
+    app.useStaticAssets('public', { redirect: false });
+  } else {
+    const corsOrigins = process.env.CORS_ORIGINS?.split(',').map((origin) => origin.trim()) ?? [
+      'http://localhost:3000',
+    ];
+    app.enableCors({ origin: corsOrigins, credentials: true });
+  }
 
   app.useGlobalPipes(
     new ValidationPipe({

@@ -31,6 +31,8 @@
 
 ## Deployment and verification
 
+**Quickest $0 pilot** · [Launch on Neon and Render](docs/roadmap/phase-4-pilot.md). One container serves the web app and API. The Blueprint generates the invitation code and service secrets. Use a fresh project with synthetic data.
+
 Follow the [step-by-step deployment guide](docs/roadmap/phase-4-deployment.md) for the $0 monthly target, an isolated API rehearsal, provider settings and rollback. Read the [verification record](docs/roadmap/phase-4-verification.md) before using the vault. The default MinIO images failed to pull in the last local run. A separate RustFS test procedure is included.
 
 ## Quick Start (Local Development)

@@ -25,6 +25,8 @@ Readiness checks connectivity only. Verify migrations separately before serving 
 
 ## 2. Standard Headers
 
+In the combined pilot (`SPENDWISE_PILOT=true`), POST `/api/v1/auth/register` requires the private `x-registration-invite` header. An absent or invalid invitation returns 403. The shared invite permits multiple registrations until rotated. Keep it out of URLs, logs and client build variables. Existing accounts can sign in after rotation. The pilot omits the documents and ingestion modules, including CSV endpoints (404). Web and API share one origin.
+
 | Header            | Direction          | Purpose                                                                                                                                    |
 | ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Authorization`   | Request            | `Bearer <access_jwt>` for all authenticated routes                                                                                         |

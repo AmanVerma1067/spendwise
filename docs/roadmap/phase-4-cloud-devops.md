@@ -1,5 +1,7 @@
 # Phase 4 — DevOps, free hosting and AWS practice
 
+For a quick synthetic rollout, use the [two-platform pilot](phase-4-pilot.md). It bundles web and API and requires one direct Neon connection string. The remaining stages describe the broader deployment.
+
 **Stage 2 is in progress.** Start with the [local verification record](phase-4-verification.md) and follow the [deployment guide for a $0 target](phase-4-deployment.md). The API outage drill passed. The next work covers web and AI images, reproducible storage, upload integrity and CI.
 
 | When                      | What to do                                                                     | How to tell it worked                                                                |

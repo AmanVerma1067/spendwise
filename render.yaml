@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: spendwise-pilot
+    runtime: docker
+    plan: free
+    autoDeployTrigger: 'off'
+    dockerfilePath: ./infrastructure/docker/pilot.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health/live
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: PILOT_INIT_EMPTY
+        value: 'true'
+      - key: REGISTRATION_INVITE
+        generateValue: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true

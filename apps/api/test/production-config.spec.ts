@@ -22,6 +22,32 @@ test('production rejects unsafe defaults without exposing values', () => {
     S3_SECRET_KEY: secret(),
   };
   validateProductionConfig(env);
+  const pilot = {
+    NODE_ENV: 'production',
+    SPENDWISE_PILOT: 'true',
+    DATABASE_URL: 'postgresql://db/spendwise_pilot',
+    JWT_SECRET: secret(),
+    JWT_REFRESH_SECRET: secret(),
+    CRON_SECRET: secret(),
+    REGISTRATION_INVITE: secret(),
+  };
+  validateProductionConfig(pilot);
+  for (const invite of [
+    '',
+    'short',
+    pilot.JWT_SECRET,
+    pilot.JWT_REFRESH_SECRET,
+    pilot.CRON_SECRET,
+  ]) {
+    assert.throws(
+      () => validateProductionConfig({ ...pilot, REGISTRATION_INVITE: invite }),
+      /REGISTRATION_INVITE/,
+    );
+  }
+  assert.throws(
+    () => validateProductionConfig({ ...pilot, SPENDWISE_PILOT: 'false' }),
+    /S3_ENDPOINT/,
+  );
   for (const [key, value] of Object.entries({
     DATABASE_URL: 'postgresql://user:change_me_local_only@localhost/db',
     CORS_ORIGINS: '*',

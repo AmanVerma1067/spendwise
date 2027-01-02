@@ -9,7 +9,7 @@ import {
   type SafeToSpendDto,
   type UpcomingObligationsDto,
 } from '@spendwise/shared';
-import { ApiClientError, apiFetch, getStoredUser } from '@/lib/api-client';
+import { ApiClientError, apiFetch, getStoredUser, isPilot } from '@/lib/api-client';
 
 const FIVE_QUESTIONS = [
   {
@@ -149,7 +149,7 @@ export default function HomePage(): React.ReactElement {
         </div>
       )}
 
-      {signedIn && <Assistant />}
+      {!isPilot && signedIn && <Assistant />}
       {/* Daily Safe-to-Spend Hero */}
       <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 md:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">

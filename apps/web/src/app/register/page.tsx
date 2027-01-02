@@ -7,15 +7,17 @@ import {
   type AuthSessionResponse,
   type CurrencyCode,
   RegisterSchema,
+  REGISTRATION_INVITE_HEADER,
   SUPPORTED_CURRENCY_CODES,
 } from '@spendwise/shared';
-import { ApiClientError, apiFetch, setStoredSession } from '@/lib/api-client';
+import { ApiClientError, apiFetch, isPilot, setStoredSession } from '@/lib/api-client';
 
 export default function RegisterPage(): React.ReactElement {
   const router = useRouter();
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [invite, setInvite] = useState('');
   const [defaultCurrency, setDefaultCurrency] = useState<CurrencyCode>('INR');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -40,6 +42,7 @@ export default function RegisterPage(): React.ReactElement {
       const session = await apiFetch<AuthSessionResponse>('/auth/register', {
         method: 'POST',
         auth: false,
+        headers: isPilot ? { [REGISTRATION_INVITE_HEADER]: invite.trim() } : undefined,
         body: JSON.stringify(parsed.data),
       });
       setStoredSession(session);
@@ -143,6 +146,22 @@ export default function RegisterPage(): React.ReactElement {
             </select>
           </div>
 
+          {isPilot && (
+            <div>
+              <label htmlFor="register-invite" className="block text-sm font-medium mb-1.5">
+                Invitation code
+              </label>
+              <input
+                id="register-invite"
+                type="password"
+                autoComplete="off"
+                required
+                value={invite}
+                onChange={(event) => setInvite(event.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-[var(--surface-border)] bg-transparent px-3.5 py-2.5 text-sm"
+              />
+            </div>
+          )}
           <button
             type="submit"
             disabled={submitting}

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Headers,
   HttpCode,
@@ -8,7 +9,13 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiForbiddenResponse,
+  ApiHeader,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import {
   type AuthSessionResponse,
   type LoginDto,
@@ -19,6 +26,7 @@ import {
   RefreshTokenSchema,
   type RegisterDto,
   RegisterSchema,
+  REGISTRATION_INVITE_HEADER,
   type UserProfileDto,
 } from '@spendwise/shared';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -26,6 +34,7 @@ import { AuthRateLimitGuard } from '../../common/guards/auth-rate-limit.guard';
 import { type AuthenticatedUser, JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { AuthService } from './auth.service';
+import { sha256Hex, timingSafeHexEqual } from './crypto.util';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -34,11 +43,24 @@ export class AuthController {
 
   @Post('register')
   @UseGuards(AuthRateLimitGuard)
+  @ApiHeader({
+    name: REGISTRATION_INVITE_HEADER,
+    required: false,
+    description: 'Required in pilot mode',
+  })
+  @ApiForbiddenResponse({ description: 'A valid invitation code is required' })
   @ApiOperation({ summary: 'Register a new user account' })
   async register(
     @Body(new ZodValidationPipe(RegisterSchema)) dto: RegisterDto,
     @Headers('user-agent') userAgent?: string,
+    @Headers(REGISTRATION_INVITE_HEADER) invite?: string,
   ): Promise<AuthSessionResponse> {
+    if (process.env.SPENDWISE_PILOT === 'true') {
+      const expected = process.env.REGISTRATION_INVITE;
+      if (!expected || !invite || !timingSafeHexEqual(sha256Hex(expected), sha256Hex(invite))) {
+        throw new ForbiddenException('A valid invitation code is required');
+      }
+    }
     return this.authService.register(dto, userAgent);
   }
 
