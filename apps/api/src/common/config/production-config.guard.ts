@@ -65,6 +65,23 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env): 
   if (isWeakOrPlaceholder(env.CRON_SECRET, 24)) {
     errors.push('CRON_SECRET must be set to a strong secret (>= 24 chars, non-placeholder)');
   }
+  if (env.SPENDWISE_PILOT === 'true') {
+    if (isWeakOrPlaceholder(env.REGISTRATION_INVITE)) {
+      errors.push('REGISTRATION_INVITE must contain at least 32 random characters');
+    } else if (
+      [env.JWT_SECRET, env.JWT_REFRESH_SECRET, env.CRON_SECRET].includes(env.REGISTRATION_INVITE)
+    ) {
+      errors.push('REGISTRATION_INVITE must be distinct from service secrets');
+    }
+  } else {
+    validateStorageAndCors(env, errors);
+  }
+  if (errors.length > 0) {
+    throw new Error(`Invalid production configuration:\n- ${errors.join('\n- ')}`);
+  }
+}
+
+function validateStorageAndCors(env: NodeJS.ProcessEnv, errors: string[]): void {
   if (!env.CORS_ORIGINS?.split(',').every((origin) => isHttpsOrigin(origin.trim()))) {
     errors.push('CORS_ORIGINS must contain exact HTTPS origins');
   }
@@ -87,8 +104,5 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv = process.env): 
 
   if (env.INGESTION_JOB_SECRET && isWeakOrPlaceholder(env.INGESTION_JOB_SECRET)) {
     errors.push('INGESTION_JOB_SECRET must be empty or a strong non-placeholder secret');
-  }
-  if (errors.length > 0) {
-    throw new Error(`Invalid production configuration:\n- ${errors.join('\n- ')}`);
   }
 }

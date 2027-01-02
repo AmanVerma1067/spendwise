@@ -32,8 +32,7 @@ import { StrategyModule } from './modules/strategy/strategy.module';
     StrategyModule,
     CreditModule,
     PlanningModule,
-    DocumentsModule,
-    IngestionModule,
+    ...(process.env.SPENDWISE_PILOT === 'true' ? [] : [DocumentsModule, IngestionModule]),
     HealthModule,
   ],
 })
